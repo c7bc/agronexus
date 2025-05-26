@@ -32,7 +32,7 @@ const Footer = () => {
                 <div className="absolute inset-[6px] bg-zinc-100 rounded-full" />
                 <div className="absolute inset-0 bg-gradient-to-b from-green-500 to-lime-500/60 rounded-full" />
               </div>              <span className="text-4xl font-bold uppercase text-zinc-100">
-                AgroSync
+                AgroNexus
               </span>
             </div>
           </div>
@@ -109,9 +109,9 @@ const Footer = () => {
         <div className="pt-8 border-t border-zinc-500">
           <div className="text-center md:text-left">            <p className="text-sm text-zinc-500 leading-relaxed">
               Todos os direitos autorais pertencem à{" "}
-              <span className="text-zinc-500 font-bold">AGROSYNC</span>{" "}
+              <span className="text-zinc-500 font-bold">AGRONEXUS</span>{" "}
               2025. Regras de uso da marca{" "}
-              <span className="text-stone-300 font-bold">AGROSYNC</span>
+              <span className="text-stone-300 font-bold">AGRONEXUS</span>
             </p>
           </div>
         </div>

@@ -75,7 +75,7 @@ const Contact = () => {
               <div className="absolute -left-6 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">
                 <Image src="/location-icon.svg" alt="Localização" width={24} height={24} />
               </div>              <div className="ml-8">
-                <h3 className="text-sm font-bold text-neutral-600 mb-4">AGROSYNC</h3>
+                <h3 className="text-sm font-bold text-neutral-600 mb-4">AGRONEXUS</h3>
                 
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">

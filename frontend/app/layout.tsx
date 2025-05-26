@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Roboto, Open_Sans } from "next/font/google";
 import "./globals.css";
+import PWAInstaller from "@/components/pwa-installer";
 
 const roboto = Roboto({
   variable: "--font-roboto",
@@ -15,23 +16,30 @@ const openSans = Open_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "AgroSync - Sua fazenda inteligente",
-  description: "Gestão agrícola, irrigação inteligente e marketplace em uma única plataforma. Simplifique sua lavoura e aumente seus lucros com AgroSync.",
+  title: "AgroNexus - Sua fazenda inteligente",
+  description: "Gestão agrícola, irrigação inteligente e marketplace em uma única plataforma. Simplifique sua lavoura e aumente seus lucros com AgroNexus.",
   keywords: "agricultura, gestão agrícola, irrigação inteligente, marketplace agro, tecnologia rural, fazenda digital",
-  authors: [{ name: "AgroSync" }],
-  creator: "AgroSync",
-  publisher: "AgroSync",
+  authors: [{ name: "AgroNexus" }],
+  manifest: "/manifest.json",
+  themeColor: "#16a34a",
+  viewport: {
+    width: "device-width",
+    initialScale: 1,
+    maximumScale: 1,
+  },
+  creator: "AgroNexus",
+  publisher: "AgroNexus",
   openGraph: {
-    title: "AgroSync - Sua fazenda inteligente",
+    title: "AgroNexus - Sua fazenda inteligente",
     description: "Gestão agrícola, irrigação inteligente e marketplace em uma única plataforma.",
-    url: "https://agrosync.com.br",
-    siteName: "AgroSync",
+    url: "https://agronexus.com.br",
+    siteName: "AgroNexus",
     images: [
       {
         url: "/og-image.jpg",
         width: 1200,
         height: 630,
-        alt: "AgroSync - Tecnologia para o agronegócio",
+        alt: "AgroNexus - Tecnologia para o agronegócio",
       },
     ],
     locale: "pt_BR",
@@ -39,7 +47,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "AgroSync - Sua fazenda inteligente",
+    title: "AgroNexus - Sua fazenda inteligente",
     description: "Gestão agrícola, irrigação inteligente e marketplace em uma única plataforma.",
     images: ["/og-image.jpg"],
   },
@@ -68,16 +76,14 @@ export default function RootLayout({
     <html lang="pt-BR">
       <head>
         <link rel="icon" href="/favicon.ico" />
-        {/* <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" /> */}
-        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-        <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
-        <link rel="manifest" href="/site.webmanifest" />
-        {/* <meta name="theme-color" content="#2E7D32" /> */}
+        <link rel="manifest" href="/manifest.json" />
+        <meta name="theme-color" content="#16a34a" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </head>
       <body
         className={`${roboto.variable} ${openSans.variable} font-roboto antialiased`}
       >
+        <PWAInstaller />
         {children}
       </body>
     </html>

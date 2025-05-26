@@ -41,7 +41,7 @@ export default function HowItWorks() {
                   Cadastre sua Fazenda
                 </h3>
                 <p className="text-zinc-500 text-sm font-normal leading-relaxed max-w-sm">
-                  Registre suas propriedades, talhões, culturas e dados básicos na plataforma AgroSync para começar a gerenciar sua operação agrícola.
+                  Registre suas propriedades, talhões, culturas e dados básicos na plataforma AgroNexus para começar a gerenciar sua operação agrícola.
                 </p>
               </div>
             </div>

@@ -38,7 +38,7 @@ const Roadmap = () => {
         <div className="relative mb-16 rounded-[20px] overflow-hidden">
           <Image 
             src="/roadmap-image.jpg" 
-            alt="Roadmap de desenvolvimento AgroSync" 
+            alt="Roadmap de desenvolvimento AgroNexus" 
             width={1340} 
             height={531} 
             className="w-full h-[300px] lg:h-[531px] object-cover"

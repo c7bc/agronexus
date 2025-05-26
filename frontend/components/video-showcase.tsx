@@ -19,7 +19,7 @@ export default function VideoShowcase() {
           </div>
           
           <h2 className="text-4xl lg:text-6xl xl:text-7xl font-black uppercase text-neutral-600 mb-8">
-            Veja o AgroSync em Ação
+            Veja o AgroNexus em Ação
           </h2>
           
           <p className="text-stone-400 text-lg font-normal max-w-3xl mx-auto">
@@ -39,7 +39,7 @@ export default function VideoShowcase() {
                       <path d="M8 5v14l11-7z"/>
                     </svg>
                   </div>
-                  <h3 className="text-white text-xl font-bold mb-2">Demo do AgroSync MVP</h3>
+                  <h3 className="text-white text-xl font-bold mb-2">Demo do AgroNexus MVP</h3>
                   <p className="text-lime-200 text-sm">Veja as funcionalidades principais funcionando</p>
                 </div>
               </div>
@@ -51,7 +51,7 @@ export default function VideoShowcase() {
                 controls
                 poster="/video-thumbnail.jpg"
               >
-                <source src="/agrosync-demo.mp4" type="video/mp4" />
+                <source src="/agronexus-demo.mp4" type="video/mp4" />
                 Seu navegador não suporta o elemento de vídeo.
               </video>
               */}

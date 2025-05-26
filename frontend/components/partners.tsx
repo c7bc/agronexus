@@ -26,7 +26,7 @@ const Partners = () => {
           
           <div className="max-w-5xl">
             <p className="text-lg font-medium text-zinc-500 leading-relaxed">
-              O AgroSync se conecta com as principais ferramentas e serviços do agronegócio para 
+              O AgroNexus se conecta com as principais ferramentas e serviços do agronegócio para 
               oferecer uma experiência completa. Previsão do tempo, sistemas de pagamento, 
               fornecedores de insumos e muito mais, tudo integrado em uma única plataforma.
             </p>
