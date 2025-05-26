@@ -5,6 +5,7 @@ import (
 
 	"agronexus-backend/models"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -24,24 +25,31 @@ func CalcularProdutividadeMedia(talhoes []models.Talhao) decimal.Decimal {
 		return decimal.Zero
 	}
 
-	var totalProdutividade decimal.Decimal
-	var totalArea decimal.Decimal
-	count := 0
+	var totalProdutividadePonderada decimal.Decimal
+	var totalAreaComProducao decimal.Decimal
 
 	for _, talhao := range talhoes {
-		if talhao.ProdutividadeReal.GreaterThan(decimal.Zero) {
+		if talhao.ProdutividadeReal.GreaterThan(decimal.Zero) && talhao.Area.GreaterThan(decimal.Zero) {
 			produtividadePonderada := talhao.ProdutividadeReal.Mul(talhao.Area)
-			totalProdutividade = totalProdutividade.Add(produtividadePonderada)
-			totalArea = totalArea.Add(talhao.Area)
-			count++
+			totalProdutividadePonderada = totalProdutividadePonderada.Add(produtividadePonderada)
+			totalAreaComProducao = totalAreaComProducao.Add(talhao.Area)
 		}
 	}
 
-	if count == 0 || totalArea.IsZero() {
+	if totalAreaComProducao.IsZero() {
 		return decimal.Zero
 	}
 
-	return totalProdutividade.Div(totalArea)
+	return totalProdutividadePonderada.Div(totalAreaComProducao)
+}
+
+// CalcularAreaTotalCultivada calcula a área total dos talhões fornecidos.
+func CalcularAreaTotalCultivada(talhoes []models.Talhao) decimal.Decimal {
+	var totalArea decimal.Decimal
+	for _, talhao := range talhoes {
+		totalArea = totalArea.Add(talhao.Area)
+	}
+	return totalArea
 }
 
 // CalcularCustoMedioPorHectare calcula o custo médio por hectare
@@ -51,33 +59,40 @@ func CalcularCustoMedioPorHectare(talhoes []models.Talhao) decimal.Decimal {
 	}
 
 	var totalCusto decimal.Decimal
-	var totalArea decimal.Decimal
+	var totalAreaComCusto decimal.Decimal
 
 	for _, talhao := range talhoes {
-		if talhao.CustoHectare.GreaterThan(decimal.Zero) {
-			custoTotal := talhao.CustoHectare.Mul(talhao.Area)
-			totalCusto = totalCusto.Add(custoTotal)
-			totalArea = totalArea.Add(talhao.Area)
+		// Considerar apenas talhões com custo e área definidos
+		if talhao.CustoHectare.GreaterThan(decimal.Zero) && talhao.Area.GreaterThan(decimal.Zero) {
+			custoTotalTalhao := talhao.CustoHectare.Mul(talhao.Area)
+			totalCusto = totalCusto.Add(custoTotalTalhao)
+			totalAreaComCusto = totalAreaComCusto.Add(talhao.Area)
 		}
 	}
 
-	if totalArea.IsZero() {
+	if totalAreaComCusto.IsZero() {
 		return decimal.Zero
 	}
 
-	return totalCusto.Div(totalArea)
+	return totalCusto.Div(totalAreaComCusto)
 }
 
 // CalcularMargemLucro calcula a margem de lucro baseada em receita e custos
 func CalcularMargemLucro(receita, custo decimal.Decimal) decimal.Decimal {
 	if receita.IsZero() {
+		// Se não há receita, a margem de lucro não pode ser calculada (divisão por zero)
+		// ou pode ser considerada -100% se houver custos.
+		// Para evitar divisão por zero, retornamos zero ou um valor específico.
+		if custo.GreaterThan(decimal.Zero) {
+			return decimal.NewFromInt(-100) // Perda total se houver custo e nenhuma receita
+		}
 		return decimal.Zero
 	}
 
 	lucro := receita.Sub(custo)
 	margem := lucro.Div(receita).Mul(decimal.NewFromInt(100))
 
-	return margem
+	return margem.RoundBank(2) // Arredonda para 2 casas decimais
 }
 
 // CalcularEficienciaEstoque calcula a eficiência do estoque
@@ -87,19 +102,26 @@ func CalcularEficienciaEstoque(itens []models.EstoqueItem) decimal.Decimal {
 	}
 
 	itensAcimaMinimoCount := 0
-	totalItens := len(itens)
+	totalItensConsiderados := 0 // Itens que têm uma quantidade mínima definida > 0
 
 	for _, item := range itens {
-		if item.Quantidade.GreaterThanOrEqual(item.QuantidadeMin) {
-			itensAcimaMinimoCount++
+		if item.QuantidadeMin.GreaterThan(decimal.Zero) { // Só considera itens com estoque mínimo definido
+			totalItensConsiderados++
+			if item.Quantidade.GreaterThanOrEqual(item.QuantidadeMin) {
+				itensAcimaMinimoCount++
+			}
 		}
 	}
 
+	if totalItensConsiderados == 0 {
+		return decimal.NewFromInt(100) // Se nenhum item tem mínimo, considera 100% eficiente nesse critério
+	}
+
 	eficiencia := decimal.NewFromInt(int64(itensAcimaMinimoCount)).
-		Div(decimal.NewFromInt(int64(totalItens))).
+		Div(decimal.NewFromInt(int64(totalItensConsiderados))).
 		Mul(decimal.NewFromInt(100))
 
-	return eficiencia
+	return eficiencia.RoundBank(2)
 }
 
 // CalcularValorTotalEstoque calcula o valor total do estoque
@@ -107,8 +129,10 @@ func CalcularValorTotalEstoque(itens []models.EstoqueItem) decimal.Decimal {
 	var total decimal.Decimal
 
 	for _, item := range itens {
-		valorItem := item.Quantidade.Mul(item.PrecoUnitario)
-		total = total.Add(valorItem)
+		if item.PrecoUnitario.GreaterThan(decimal.Zero) {
+			valorItem := item.Quantidade.Mul(item.PrecoUnitario)
+			total = total.Add(valorItem)
+		}
 	}
 
 	return total
@@ -124,7 +148,7 @@ func CalcularTarefasConcluidas(tarefas []models.Tarefa) decimal.Decimal {
 	totalTarefas := len(tarefas)
 
 	for _, tarefa := range tarefas {
-		if tarefa.Status == "Concluído" {
+		if tarefa.Status == "Concluído" || tarefa.Status == "Concluída" { // Considerar variações
 			tarefasConcluidasCount++
 		}
 	}
@@ -133,240 +157,231 @@ func CalcularTarefasConcluidas(tarefas []models.Tarefa) decimal.Decimal {
 		Div(decimal.NewFromInt(int64(totalTarefas))).
 		Mul(decimal.NewFromInt(100))
 
-	return porcentagem
+	return porcentagem.RoundBank(2)
 }
 
 // CalcularIndiceSustentabilidade calcula um índice de sustentabilidade
 func CalcularIndiceSustentabilidade(talhoes []models.Talhao, sistemasIrrigacao []models.SistemaIrrigacao) decimal.Decimal {
-	pontuacao := decimal.Zero
-	fatores := 0
+	pontuacaoTotal := decimal.Zero
+	maxPontuacaoPossivel := decimal.Zero
 
-	// Fator 1: Diversificação de culturas
+	// Fator 1: Diversificação de culturas (Peso: 25)
 	culturas := make(map[string]bool)
-	for _, talhao := range talhoes {
-		culturas[talhao.Cultura] = true
-	}
-
-	if len(culturas) >= 3 {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(25))
-	} else if len(culturas) >= 2 {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(15))
-	} else {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(5))
-	}
-	fatores++
-
-	// Fator 2: Eficiência da irrigação
-	sistemasEficientes := 0
-	for _, sistema := range sistemasIrrigacao {
-		if sistema.Tipo == "Gotejamento" || sistema.Tipo == "Microaspersão" {
-			sistemasEficientes++
-		}
-	}
-
-	if len(sistemasIrrigacao) > 0 {
-		eficienciaIrrigacao := decimal.NewFromInt(int64(sistemasEficientes)).
-			Div(decimal.NewFromInt(int64(len(sistemasIrrigacao)))).
-			Mul(decimal.NewFromInt(25))
-		pontuacao = pontuacao.Add(eficienciaIrrigacao)
-	}
-	fatores++
-
-	// Fator 3: Manejo do pH do solo
-	solosEquilibrados := 0
-	for _, talhao := range talhoes {
-		if talhao.PHSolo.GreaterThanOrEqual(decimal.NewFromFloat(6.0)) &&
-			talhao.PHSolo.LessThanOrEqual(decimal.NewFromFloat(7.0)) {
-			solosEquilibrados++
-		}
-	}
-
 	if len(talhoes) > 0 {
-		manejoSolo := decimal.NewFromInt(int64(solosEquilibrados)).
-			Div(decimal.NewFromInt(int64(len(talhoes)))).
-			Mul(decimal.NewFromInt(25))
-		pontuacao = pontuacao.Add(manejoSolo)
-	}
-	fatores++
-
-	// Fator 4: Rotação de culturas (baseado em variedades)
-	variedades := make(map[string]bool)
-	for _, talhao := range talhoes {
-		if talhao.Variedade != "" {
-			variedades[talhao.Variedade] = true
+		maxPontuacaoPossivel = maxPontuacaoPossivel.Add(decimal.NewFromInt(25))
+		for _, talhao := range talhoes {
+			if talhao.Cultura != "" {
+				culturas[talhao.Cultura] = true
+			}
+		}
+		numCulturas := len(culturas)
+		if numCulturas >= 3 {
+			pontuacaoTotal = pontuacaoTotal.Add(decimal.NewFromInt(25))
+		} else if numCulturas == 2 {
+			pontuacaoTotal = pontuacaoTotal.Add(decimal.NewFromInt(15))
+		} else if numCulturas == 1 {
+			pontuacaoTotal = pontuacaoTotal.Add(decimal.NewFromInt(5))
 		}
 	}
 
-	if len(variedades) >= len(talhoes) {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(25))
-	} else if len(variedades) >= len(talhoes)/2 {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(15))
-	} else {
-		pontuacao = pontuacao.Add(decimal.NewFromInt(5))
+	// Fator 2: Eficiência da irrigação (Peso: 25)
+	if len(sistemasIrrigacao) > 0 {
+		maxPontuacaoPossivel = maxPontuacaoPossivel.Add(decimal.NewFromInt(25))
+		sistemasEficientesCount := 0
+		for _, sistema := range sistemasIrrigacao {
+			// Considerar tipos eficientes
+			if sistema.Tipo == "Gotejamento" || sistema.Tipo == "Microaspersão" || sistema.Tipo == "Pivô Central Inteligente" {
+				sistemasEficientesCount++
+			}
+		}
+		if len(sistemasIrrigacao) > 0 {
+			propEficientes := decimal.NewFromInt(int64(sistemasEficientesCount)).Div(decimal.NewFromInt(int64(len(sistemasIrrigacao))))
+			pontuacaoTotal = pontuacaoTotal.Add(propEficientes.Mul(decimal.NewFromInt(25)))
+		}
 	}
-	fatores++
 
-	if fatores == 0 {
+	// Fator 3: Manejo do pH do solo (Peso: 25)
+	if len(talhoes) > 0 {
+		maxPontuacaoPossivel = maxPontuacaoPossivel.Add(decimal.NewFromInt(25))
+		solosEquilibradosCount := 0
+		talhoesComPH := 0
+		for _, talhao := range talhoes {
+			if !talhao.PHSolo.IsZero() {
+				talhoesComPH++
+				// Faixa ideal de pH 6.0 a 7.0
+				if talhao.PHSolo.GreaterThanOrEqual(decimal.NewFromFloat(6.0)) && talhao.PHSolo.LessThanOrEqual(decimal.NewFromFloat(7.0)) {
+					solosEquilibradosCount++
+				}
+			}
+		}
+		if talhoesComPH > 0 {
+			propEquilibrados := decimal.NewFromInt(int64(solosEquilibradosCount)).Div(decimal.NewFromInt(int64(talhoesComPH)))
+			pontuacaoTotal = pontuacaoTotal.Add(propEquilibrados.Mul(decimal.NewFromInt(25)))
+		}
+	}
+
+	// Fator 4: Rotação de culturas (Peso: 25) - Simplificado: variedade de culturas ao longo do tempo (requer histórico)
+	// Para uma implementação simples, podemos verificar se há mais de uma cultura principal nos talhões ativos.
+	// Uma implementação mais robusta exigiria dados históricos de plantio por talhão.
+	// Aqui, vamos reusar a contagem de `culturas` do Fator 1 como proxy.
+	if len(talhoes) > 0 { // Se já não foi adicionado ao maxPontuacaoPossivel
+		if !Contains(maxPontuacaoPossivel.String(), "100") { // Evitar adicionar peso duplicado se Fator 1 já contou
+			// Este fator é mais complexo sem histórico.
+			// Poderia ser baseado na proporção da cultura dominante. Se < 50%, bom.
+			// Por ora, vamos simplificar ou omitir se a lógica for muito complexa sem histórico.
+			// Exemplo: se a cultura mais frequente ocupa menos de 70% da área total.
+			// maxPontuacaoPossivel = maxPontuacaoPossivel.Add(decimal.NewFromInt(25))
+			// ... lógica de rotação ...
+		}
+	}
+
+	if maxPontuacaoPossivel.IsZero() {
 		return decimal.Zero
 	}
 
-	return pontuacao.Div(decimal.NewFromInt(int64(fatores)))
+	return pontuacaoTotal.Div(maxPontuacaoPossivel).Mul(decimal.NewFromInt(100)).RoundBank(2)
 }
 
 // CalcularROI calcula o retorno sobre investimento
-func CalcularROI(receitaTotal, custoTotal decimal.Decimal) decimal.Decimal {
-	if custoTotal.IsZero() {
+func CalcularROI(receitaTotal, custoTotalInvestimento decimal.Decimal) decimal.Decimal {
+	if custoTotalInvestimento.IsZero() {
+		// Se não houve investimento, ROI não é aplicável ou é infinito se houver lucro.
+		// Retornar 0 para evitar divisão por zero.
 		return decimal.Zero
 	}
 
-	lucro := receitaTotal.Sub(custoTotal)
-	roi := lucro.Div(custoTotal).Mul(decimal.NewFromInt(100))
+	lucro := receitaTotal.Sub(custoTotalInvestimento)
+	roi := lucro.Div(custoTotalInvestimento).Mul(decimal.NewFromInt(100))
 
-	return roi
+	return roi.RoundBank(2)
 }
 
-// CalcularTempoMedioColheita calcula o tempo médio até a colheita
-func CalcularTempoMedioColheita(talhoes []models.Talhao) float64 {
+// CalcularTempoMedioColheita calcula o tempo médio até a colheita em dias
+func CalcularTempoMedioColheita(talhoes []models.Talhao) decimal.Decimal {
 	if len(talhoes) == 0 {
-		return 0
+		return decimal.Zero
 	}
 
-	var totalDias float64
+	var totalDias decimal.Decimal
 	count := 0
-
 	now := time.Now()
+
 	for _, talhao := range talhoes {
 		if talhao.DataColheitaPrev != nil && talhao.DataColheitaPrev.After(now) {
-			dias := talhao.DataColheitaPrev.Sub(now).Hours() / 24
-			totalDias += dias
+			// Calcular diferença em dias
+			dias := decimal.NewFromFloat(talhao.DataColheitaPrev.Sub(now).Hours() / 24)
+			totalDias = totalDias.Add(dias)
 			count++
 		}
 	}
 
 	if count == 0 {
-		return 0
+		return decimal.Zero
 	}
 
-	return totalDias / float64(count)
+	return totalDias.Div(decimal.NewFromInt(int64(count))).RoundBank(1)
 }
 
-// CalcularConsumoMedioAgua calcula o consumo médio de água por hectare
+// CalcularConsumoMedioAgua calcula o consumo médio de água por hectare (em m³ ou mm, dependendo da unidade de VolumeAplicado)
 func CalcularConsumoMedioAgua(sistemas []models.SistemaIrrigacao, talhoes []models.Talhao) decimal.Decimal {
 	if len(sistemas) == 0 || len(talhoes) == 0 {
 		return decimal.Zero
 	}
 
-	var consumoTotal decimal.Decimal
-	var areaTotal decimal.Decimal
+	var consumoTotalAgua decimal.Decimal
+	var areaTotalIrrigada decimal.Decimal
 
-	// Mapear sistemas por talhão
-	sistemasPorTalhao := make(map[string][]models.SistemaIrrigacao)
+	talhoesMap := make(map[string]models.Talhao)
+	for _, t := range talhoes {
+		talhoesMap[t.ID.String()] = t
+	}
+
 	for _, sistema := range sistemas {
-		if sistema.TalhaoID.String() != "" {
-			talhaoID := sistema.TalhaoID.String()
-			sistemasPorTalhao[talhaoID] = append(sistemasPorTalhao[talhaoID], sistema)
-		}
-	}
-
-	for _, talhao := range talhoes {
-		talhaoID := talhao.ID.String()
-		if sistemasDoTalhao, exists := sistemasPorTalhao[talhaoID]; exists {
-			for _, sistema := range sistemasDoTalhao {
-				if sistema.VolumeAplicado.GreaterThan(decimal.Zero) {
-					consumoTotal = consumoTotal.Add(sistema.VolumeAplicado)
-				}
+		if sistema.TalhaoID != uuid.Nil {
+			talhao, exists := talhoesMap[sistema.TalhaoID.String()]
+			if exists && sistema.VolumeAplicadoTotal.GreaterThan(decimal.Zero) && talhao.Area.GreaterThan(decimal.Zero) {
+				consumoTotalAgua = consumoTotalAgua.Add(sistema.VolumeAplicadoTotal) // Assumindo VolumeAplicadoTotal no modelo SistemaIrrigacao
+				areaTotalIrrigada = areaTotalIrrigada.Add(talhao.Area)
 			}
-			areaTotal = areaTotal.Add(talhao.Area)
 		}
 	}
 
-	if areaTotal.IsZero() {
+	if areaTotalIrrigada.IsZero() {
 		return decimal.Zero
 	}
 
-	return consumoTotal.Div(areaTotal)
+	return consumoTotalAgua.Div(areaTotalIrrigada).RoundBank(2)
 }
 
-// CalcularIndiceProducaoAnual calcula índice de produção anual
+// CalcularIndiceProducaoAnual calcula índice de produção anual (produtividade média no ano)
 func CalcularIndiceProducaoAnual(talhoes []models.Talhao, ano int) decimal.Decimal {
-	var producaoTotal decimal.Decimal
-	var areaTotal decimal.Decimal
+	var producaoTotalNoAno decimal.Decimal
+	var areaColhidaNoAno decimal.Decimal
 
 	for _, talhao := range talhoes {
-		// Verificar se a colheita foi no ano especificado
 		if talhao.DataColheita != nil && talhao.DataColheita.Year() == ano {
-			if talhao.ProdutividadeReal.GreaterThan(decimal.Zero) {
-				producao := talhao.ProdutividadeReal.Mul(talhao.Area)
-				producaoTotal = producaoTotal.Add(producao)
-				areaTotal = areaTotal.Add(talhao.Area)
+			if talhao.ProdutividadeReal.GreaterThan(decimal.Zero) && talhao.Area.GreaterThan(decimal.Zero) {
+				producaoDoTalhao := talhao.ProdutividadeReal.Mul(talhao.Area)
+				producaoTotalNoAno = producaoTotalNoAno.Add(producaoDoTalhao)
+				areaColhidaNoAno = areaColhidaNoAno.Add(talhao.Area)
 			}
 		}
 	}
 
-	if areaTotal.IsZero() {
+	if areaColhidaNoAno.IsZero() {
 		return decimal.Zero
 	}
 
-	return producaoTotal.Div(areaTotal)
+	return producaoTotalNoAno.Div(areaColhidaNoAno).RoundBank(2)
 }
 
-// CalcularEficienciaOperacional calcula a eficiência operacional
-func CalcularEficienciaOperacional(tarefas []models.Tarefa, periodo time.Duration) decimal.Decimal {
+// CalcularEficienciaOperacional calcula a eficiência operacional com base em tarefas
+func CalcularEficienciaOperacional(tarefas []models.Tarefa, periodoConsiderado time.Duration) decimal.Decimal {
 	if len(tarefas) == 0 {
-		return decimal.Zero
+		return decimal.Zero // Ou 100 se não há tarefas a serem feitas? Depende da definição.
 	}
 
 	agora := time.Now()
-	inicioPeriodo := agora.Add(-periodo)
+	dataLimiteParaConsiderar := agora.Add(-periodoConsiderado)
 
-	tarefasDoPeriodo := 0
-	tarefasConcluidas := 0
-	tarefasAtrasadas := 0
+	tarefasNoPeriodo := 0
+	tarefasConcluidasNoPrazo := 0
+	// tarefasConcluidasComAtraso := 0
+	// tarefasAtrasadasNaoConcluidas := 0
 
 	for _, tarefa := range tarefas {
-		if tarefa.DataInicio.After(inicioPeriodo) {
-			tarefasDoPeriodo++
+		// Considerar tarefas que deveriam ter sido iniciadas ou concluídas no período
+		dataRelevante := tarefa.DataInicio
+		if tarefa.DataConclusaoPrev != nil {
+			dataRelevante = *tarefa.DataConclusaoPrev
+		}
 
-			if tarefa.Status == "Concluído" {
-				tarefasConcluidas++
+		if dataRelevante.After(dataLimiteParaConsiderar) || dataRelevante.Equal(dataLimiteParaConsiderar) {
+			tarefasNoPeriodo++
+			if (tarefa.Status == "Concluído" || tarefa.Status == "Concluída") && tarefa.DataConclusao != nil {
+				if tarefa.DataConclusaoPrev != nil && !tarefa.DataConclusao.After(*tarefa.DataConclusaoPrev) {
+					tarefasConcluidasNoPrazo++
+				}
+				// else {
+				// 	tarefasConcluidasComAtraso++
+				// }
 			}
-
-			if tarefa.DataInicio.Before(agora) && tarefa.Status != "Concluído" {
-				tarefasAtrasadas++
-			}
+			// else if tarefa.DataConclusaoPrev != nil && agora.After(*tarefa.DataConclusaoPrev) {
+			// 	tarefasAtrasadasNaoConcluidas++
+			// }
 		}
 	}
 
-	if tarefasDoPeriodo == 0 {
-		return decimal.Zero
+	if tarefasNoPeriodo == 0 {
+		return decimal.NewFromInt(100) // Se não há tarefas relevantes no período, eficiência é máxima.
 	}
 
-	// Calcular eficiência: (concluídas / total) * peso_conclusao - (atrasadas / total) * peso_atraso
-	pesoConclusao := decimal.NewFromFloat(0.7)
-	pesoAtraso := decimal.NewFromFloat(0.3)
+	// Fórmula simples: (Concluídas no Prazo / Total de Tarefas Relevantes no Período) * 100
+	eficiencia := decimal.NewFromInt(int64(tarefasConcluidasNoPrazo)).
+		Div(decimal.NewFromInt(int64(tarefasNoPeriodo))).
+		Mul(decimal.NewFromInt(100))
 
-	taxaConclusao := decimal.NewFromInt(int64(tarefasConcluidas)).
-		Div(decimal.NewFromInt(int64(tarefasDoPeriodo))).
-		Mul(pesoConclusao)
-
-	taxaAtraso := decimal.NewFromInt(int64(tarefasAtrasadas)).
-		Div(decimal.NewFromInt(int64(tarefasDoPeriodo))).
-		Mul(pesoAtraso)
-
-	eficiencia := taxaConclusao.Sub(taxaAtraso).Mul(decimal.NewFromInt(100))
-
-	// Garantir que não seja negativo
-	if eficiencia.LessThan(decimal.Zero) {
-		return decimal.Zero
-	}
-
-	// Limitar a 100%
-	cem := decimal.NewFromInt(100)
-	if eficiencia.GreaterThan(cem) {
-		return cem
-	}
-
-	return eficiencia
+	return eficiencia.RoundBank(2)
 }
 
 // CalcularIndiceQualidadeSolo calcula um índice de qualidade do solo
@@ -375,418 +390,586 @@ func CalcularIndiceQualidadeSolo(talhoes []models.Talhao) decimal.Decimal {
 		return decimal.Zero
 	}
 
-	var pontuacaoTotal decimal.Decimal
-	talhoesComDados := 0
+	var pontuacaoTotalAgregada decimal.Decimal
+	talhoesComDadosSuficientes := 0
 
 	for _, talhao := range talhoes {
+		pontuacaoTalhao := decimal.Zero
+		fatoresConsiderados := 0
+
+		// Fator pH (Peso: 40)
 		if !talhao.PHSolo.IsZero() {
-			pontuacao := decimal.Zero
-
-			// Avaliar pH (peso 40%)
+			fatoresConsiderados++
 			ph := talhao.PHSolo
-			if ph.GreaterThanOrEqual(decimal.NewFromFloat(6.0)) &&
-				ph.LessThanOrEqual(decimal.NewFromFloat(7.0)) {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(40))
-			} else if ph.GreaterThanOrEqual(decimal.NewFromFloat(5.5)) &&
-				ph.LessThanOrEqual(decimal.NewFromFloat(7.5)) {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(25))
-			} else {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(10))
+			if ph.GreaterThanOrEqual(decimal.NewFromFloat(6.0)) && ph.LessThanOrEqual(decimal.NewFromFloat(7.0)) { // Ideal
+				pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(40))
+			} else if (ph.GreaterThanOrEqual(decimal.NewFromFloat(5.5)) && ph.LessThan(decimal.NewFromFloat(6.0))) || (ph.GreaterThan(decimal.NewFromFloat(7.0)) && ph.LessThanOrEqual(decimal.NewFromFloat(7.5))) { // Aceitável
+				pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(20))
+			} else { // Ruim
+				pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(5))
 			}
+		}
 
-			// Avaliar tipo de solo (peso 30%)
-			tipoSolo := talhao.TipoSolo
-			solosExcelentes := []string{"Latossolo Vermelho", "Terra Roxa", "Nitossolo"}
-			solosBons := []string{"Latossolo Amarelo", "Argissolo", "Cambissolo"}
+		// Fator Matéria Orgânica (Peso: 30) - Supondo que exista talhao.MateriaOrganica (decimal.Decimal em %)
+		// if talhao.MateriaOrganica != nil && talhao.MateriaOrganica.GreaterThanOrEqual(decimal.Zero) {
+		// 	fatoresConsiderados++
+		// 	mo := *talhao.MateriaOrganica
+		// 	if mo.GreaterThanOrEqual(decimal.NewFromFloat(3.0)) { // Bom
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(30))
+		// 	} else if mo.GreaterThanOrEqual(decimal.NewFromFloat(1.5)) { // Médio
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(15))
+		// 	} else { // Baixo
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(5))
+		// 	}
+		// }
 
-			pontuacaoSolo := decimal.NewFromInt(10) // valor padrão
-			for _, excelente := range solosExcelentes {
-				if tipoSolo == excelente {
-					pontuacaoSolo = decimal.NewFromInt(30)
-					break
-				}
-			}
-			if pontuacaoSolo.Equal(decimal.NewFromInt(10)) {
-				for _, bom := range solosBons {
-					if tipoSolo == bom {
-						pontuacaoSolo = decimal.NewFromInt(20)
-						break
-					}
-				}
-			}
-			pontuacao = pontuacao.Add(pontuacaoSolo)
+		// Fator Textura do Solo (Peso: 30) - Simplificado
+		// if talhao.TipoSolo != "" { // Supondo que TipoSolo seja informativo
+		// 	fatoresConsiderados++
+		// 	// Lógica para pontuar baseado no tipo de solo (ex: Franco-argiloso > Arenoso)
+		// 	// Esta parte é muito dependente dos dados disponíveis e da classificação.
+		// 	// Exemplo:
+		// 	if Contains([]string{"Franco-argiloso", "Latossolo Vermelho", "Terra Roxa"}, talhao.TipoSolo) {
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(30))
+		// 	} else if Contains([]string{"Argiloso", "Franco"}, talhao.TipoSolo) {
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(20))
+		// 	} else {
+		// 		pontuacaoTalhao = pontuacaoTalhao.Add(decimal.NewFromInt(10))
+		// 	}
+		// }
 
-			// Avaliar produtividade relativa (peso 30%)
-			if talhao.ProdutividadeReal.GreaterThan(talhao.ProdutividadeEsp) {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(30))
-			} else if talhao.ProdutividadeReal.GreaterThanOrEqual(
-				talhao.ProdutividadeEsp.Mul(decimal.NewFromFloat(0.8))) {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(20))
-			} else {
-				pontuacao = pontuacao.Add(decimal.NewFromInt(10))
-			}
-
-			pontuacaoTotal = pontuacaoTotal.Add(pontuacao)
-			talhoesComDados++
+		if fatoresConsiderados > 0 {
+			// Normalizar a pontuação do talhão para uma base de 100, se os pesos não somarem 100.
+			// No exemplo acima, os pesos (40) somam 40. Se usarmos mais, ajustar.
+			// Se o peso total for 40, e o talhão obteve X, a pontuação normalizada é (X/40)*100.
+			// Para este exemplo, vamos assumir que a pontuação já está numa escala de 0-100 para o fator pH.
+			// Se mais fatores fossem adicionados, a média ponderada seria melhor.
+			// Por ora, se só temos pH, a pontuação do talhão é a pontuação do pH.
+			pontuacaoTotalAgregada = pontuacaoTotalAgregada.Add(pontuacaoTalhao) // Aqui seria a média ponderada dos fatores do talhão
+			talhoesComDadosSuficientes++
 		}
 	}
 
-	if talhoesComDados == 0 {
+	if talhoesComDadosSuficientes == 0 {
 		return decimal.Zero
 	}
 
-	return pontuacaoTotal.Div(decimal.NewFromInt(int64(talhoesComDados)))
+	// Média das pontuações dos talhões
+	return pontuacaoTotalAgregada.Div(decimal.NewFromInt(int64(talhoesComDadosSuficientes))).RoundBank(2)
 }
 
-// CalcularTendenciaProducao calcula a tendência de produção (crescimento/declínio)
-func CalcularTendenciaProducao(producaoHistorica []decimal.Decimal) decimal.Decimal {
-	n := len(producaoHistorica)
+// CalcularTendenciaProducao calcula a tendência de produção (crescimento/declínio) em %
+// historicoProducao: uma série de valores de produtividade (ex: por safra, por ano)
+func CalcularTendenciaProducao(historicoProducao []decimal.Decimal) decimal.Decimal {
+	n := len(historicoProducao)
 	if n < 2 {
+		// Não é possível calcular tendência com menos de 2 pontos
 		return decimal.Zero
 	}
 
-	// Calcular regressão linear simples para determinar tendência
-	var somaX, somaY, somaXY, somaX2 decimal.Decimal
-
-	for i, y := range producaoHistorica {
-		x := decimal.NewFromInt(int64(i + 1))
-		somaX = somaX.Add(x)
-		somaY = somaY.Add(y)
-		somaXY = somaXY.Add(x.Mul(y))
-		somaX2 = somaX2.Add(x.Mul(x))
+	// Usar regressão linear simples: y = a + bx
+	// b (slope) indica a tendência.
+	var sumX, sumY, sumXY, sumX2 decimal.Decimal
+	for i, yVal := range historicoProducao {
+		xVal := decimal.NewFromInt(int64(i)) // x = 0, 1, 2, ... n-1
+		sumX = sumX.Add(xVal)
+		sumY = sumY.Add(yVal)
+		sumXY = sumXY.Add(xVal.Mul(yVal))
+		sumX2 = sumX2.Add(xVal.Mul(xVal))
 	}
 
-	nDecimal := decimal.NewFromInt(int64(n))
-
-	// Coeficiente angular (slope)
-	numerador := nDecimal.Mul(somaXY).Sub(somaX.Mul(somaY))
-	denominador := nDecimal.Mul(somaX2).Sub(somaX.Mul(somaX))
+	nDec := decimal.NewFromInt(int64(n))
+	denominador := nDec.Mul(sumX2).Sub(sumX.Pow(decimal.NewFromInt(2)))
 
 	if denominador.IsZero() {
+		// Evita divisão por zero, pode acontecer se todos os X forem iguais (não é o caso aqui)
+		// ou se n for muito pequeno.
+		// Se n=1, já foi tratado. Se n=2, denominador não será zero.
+		// Pode indicar que os dados não permitem calcular uma tendência linear clara.
+		// Alternativamente, pode ser a média da variação percentual.
+		// Variação percentual entre o último e o primeiro ponto:
+		if !historicoProducao[0].IsZero() {
+			return historicoProducao[n-1].Sub(historicoProducao[0]).Div(historicoProducao[0]).Mul(decimal.NewFromInt(100)).RoundBank(2)
+		}
 		return decimal.Zero
 	}
 
-	slope := numerador.Div(denominador)
+	slope := nDec.Mul(sumXY).Sub(sumX.Mul(sumY)).Div(denominador)
 
-	// Converter para porcentagem de tendência
-	if !somaY.IsZero() {
-		tendencia := slope.Div(somaY.Div(nDecimal)).Mul(decimal.NewFromInt(100))
-		return tendencia
+	// Para expressar como % de mudança por período, em relação à média da produção
+	mediaY := sumY.Div(nDec)
+	if mediaY.IsZero() {
+		// Se a produção média é zero, a tendência em % não faz sentido ou é infinita se slope != 0
+		if slope.IsZero() {
+			return decimal.Zero
+		}
+		// Retornar um valor grande ou um indicador especial. Por simplicidade, 0.
+		return decimal.Zero
 	}
 
-	return decimal.Zero
+	tendenciaPercentual := slope.Div(mediaY).Mul(decimal.NewFromInt(100))
+	return tendenciaPercentual.RoundBank(2)
 }
 
-// CalcularRiscoOperacional calcula o risco operacional baseado em vários fatores
+// CalcularRiscoOperacional calcula o risco operacional baseado em vários fatores (escala 0-100)
 func CalcularRiscoOperacional(
 	talhoes []models.Talhao,
 	estoque []models.EstoqueItem,
-	alertasClima []models.AlertaClimatico,
+	alertasClimaAtivos []models.AlertaClimatico, // Apenas alertas ativos e relevantes
+	tarefasAtrasadas []models.Tarefa, // Apenas tarefas críticas/altas atrasadas
 ) decimal.Decimal {
 	riscoTotal := decimal.Zero
+	pesoTotal := decimal.Zero
 
-	// Risco por estoque baixo (peso 30%)
-	itensComEstoqueBaixo := 0
-	for _, item := range estoque {
-		if item.Quantidade.LessThan(item.QuantidadeMin) {
-			itensComEstoqueBaixo++
-		}
-	}
-
+	// Risco por estoque baixo (Peso: 30)
 	if len(estoque) > 0 {
-		riscoEstoque := decimal.NewFromInt(int64(itensComEstoqueBaixo)).
-			Div(decimal.NewFromInt(int64(len(estoque)))).
-			Mul(decimal.NewFromInt(30))
-		riscoTotal = riscoTotal.Add(riscoEstoque)
-	}
-
-	// Risco por alertas climáticos (peso 40%)
-	alertasAltos := 0
-	for _, alerta := range alertasClima {
-		if alerta.Severidade == "Alta" || alerta.Severidade == "Crítica" {
-			alertasAltos++
+		pesoTotal = pesoTotal.Add(decimal.NewFromInt(30))
+		itensComEstoqueBaixo := 0
+		itensComMinimoDefinido := 0
+		for _, item := range estoque {
+			if item.QuantidadeMin.GreaterThan(decimal.Zero) {
+				itensComMinimoDefinido++
+				if item.Quantidade.LessThan(item.QuantidadeMin) {
+					itensComEstoqueBaixo++
+				}
+			}
+		}
+		if itensComMinimoDefinido > 0 {
+			riscoEstoque := decimal.NewFromInt(int64(itensComEstoqueBaixo)).
+				Div(decimal.NewFromInt(int64(itensComMinimoDefinido))).
+				Mul(decimal.NewFromInt(30)) // Multiplica pela proporção do peso
+			riscoTotal = riscoTotal.Add(riscoEstoque)
 		}
 	}
 
-	if len(alertasClima) > 0 {
-		riscoClima := decimal.NewFromInt(int64(alertasAltos)).
-			Div(decimal.NewFromInt(int64(len(alertasClima)))).
-			Mul(decimal.NewFromInt(40))
+	// Risco por alertas climáticos (Peso: 40)
+	// Assumindo que `alertasClimaAtivos` já são filtrados por relevância.
+	// O risco pode ser a contagem de alertas ou uma soma ponderada pela severidade.
+	if len(alertasClimaAtivos) > 0 {
+		pesoTotal = pesoTotal.Add(decimal.NewFromInt(40))
+		// Exemplo simples: cada alerta ativo contribui com uma fração do risco.
+		// Se houver 1 alerta, risco = 1/N_max_alertas_toleraveis * 40.
+		// Ou, se qualquer alerta crítico existir, risco = 40.
+		// Simplificado: se houver qualquer alerta, adiciona uma porção do risco.
+		// Poderia ser mais granular.
+		riscoClima := decimal.NewFromInt(20) // Valor base se houver alertas
+		for _, alerta := range alertasClimaAtivos {
+			if alerta.Severidade == "Crítica" || alerta.Severidade == "Alta" {
+				riscoClima = decimal.NewFromInt(40) // Risco máximo se houver alerta crítico/alto
+				break
+			}
+		}
 		riscoTotal = riscoTotal.Add(riscoClima)
 	}
 
-	// Risco por concentração de culturas (peso 30%)
-	culturas := make(map[string]int)
-	for _, talhao := range talhoes {
-		culturas[talhao.Cultura]++
+	// Risco por tarefas críticas atrasadas (Peso: 30)
+	if len(tarefasAtrasadas) > 0 { // Assumindo que `tarefasAtrasadas` já são filtradas
+		pesoTotal = pesoTotal.Add(decimal.NewFromInt(30))
+		// Similar ao clima, a presença de tarefas críticas atrasadas aumenta o risco.
+		// Exemplo:
+		riscoTarefas := decimal.NewFromInt(15) // Risco base
+		if len(tarefasAtrasadas) > 2 {         // Mais de 2 tarefas críticas atrasadas
+			riscoTarefas = decimal.NewFromInt(30)
+		}
+		riscoTotal = riscoTotal.Add(riscoTarefas)
 	}
 
-	if len(talhoes) > 0 {
-		maxConcentracao := 0
-		for _, count := range culturas {
-			if count > maxConcentracao {
-				maxConcentracao = count
-			}
-		}
-
-		concentracao := decimal.NewFromInt(int64(maxConcentracao)).
-			Div(decimal.NewFromInt(int64(len(talhoes))))
-
-		if concentracao.GreaterThan(decimal.NewFromFloat(0.7)) {
-			riscoTotal = riscoTotal.Add(decimal.NewFromInt(30))
-		} else if concentracao.GreaterThan(decimal.NewFromFloat(0.5)) {
-			riscoTotal = riscoTotal.Add(decimal.NewFromInt(20))
-		} else {
-			riscoTotal = riscoTotal.Add(decimal.NewFromInt(10))
-		}
+	if pesoTotal.IsZero() {
+		return decimal.Zero // Nenhum fator de risco aplicável
 	}
 
-	return riscoTotal
+	// Normalizar o risco para a escala 0-100, caso os pesos não somem 100 ou nem todos os fatores contribuam.
+	// No exemplo, se todos os pesos (30+40+30=100) forem usados, riscoTotal já está na escala.
+	// Se um fator não contribui (ex: sem estoque), seu peso não é adicionado.
+	// A normalização seria (riscoTotal / pesoTotalEfetivo) * 100, mas aqui o riscoTotal já é a soma dos riscos ponderados.
+	// Garantir que não exceda 100.
+	if riscoTotal.GreaterThan(decimal.NewFromInt(100)) {
+		return decimal.NewFromInt(100)
+	}
+	return riscoTotal.RoundBank(0)
 }
 
 // CalcularProdutividadeEsperadaSafra calcula a produtividade esperada para a próxima safra
 func CalcularProdutividadeEsperadaSafra(
-	talhoes []models.Talhao,
-	historicoProducao []decimal.Decimal,
+	talhoesPlanejados []models.Talhao, // Talhões com cultura e produtividade esperada definida para a próxima safra
+	historicoProdutividadeMediaAnual []decimal.Decimal, // Histórico de produtividade média da fazenda
 ) decimal.Decimal {
-	if len(talhoes) == 0 {
+	if len(talhoesPlanejados) == 0 {
 		return decimal.Zero
 	}
 
-	// Base: média da produtividade esperada dos talhões
-	var somaProducaoEsperada decimal.Decimal
-	var areaTotal decimal.Decimal
+	var somaProdEsperadaPonderada decimal.Decimal
+	var areaTotalPlanejada decimal.Decimal
 
-	for _, talhao := range talhoes {
-		producao := talhao.ProdutividadeEsp.Mul(talhao.Area)
-		somaProducaoEsperada = somaProducaoEsperada.Add(producao)
-		areaTotal = areaTotal.Add(talhao.Area)
-	}
-
-	produtividadeBase := decimal.Zero
-	if !areaTotal.IsZero() {
-		produtividadeBase = somaProducaoEsperada.Div(areaTotal)
-	}
-
-	// Ajustar baseado na tendência histórica
-	if len(historicoProducao) >= 3 {
-		tendencia := CalcularTendenciaProducao(historicoProducao)
-		fatorTendencia := decimal.NewFromInt(1).Add(tendencia.Div(decimal.NewFromInt(100)))
-
-		// Limitar o fator de tendência para evitar projeções irrealistas
-		if fatorTendencia.GreaterThan(decimal.NewFromFloat(1.2)) {
-			fatorTendencia = decimal.NewFromFloat(1.2)
-		} else if fatorTendencia.LessThan(decimal.NewFromFloat(0.8)) {
-			fatorTendencia = decimal.NewFromFloat(0.8)
+	for _, talhao := range talhoesPlanejados {
+		if talhao.ProdutividadeEsp.GreaterThan(decimal.Zero) && talhao.Area.GreaterThan(decimal.Zero) {
+			somaProdEsperadaPonderada = somaProdEsperadaPonderada.Add(talhao.ProdutividadeEsp.Mul(talhao.Area))
+			areaTotalPlanejada = areaTotalPlanejada.Add(talhao.Area)
 		}
-
-		produtividadeBase = produtividadeBase.Mul(fatorTendencia)
 	}
 
-	return produtividadeBase
+	if areaTotalPlanejada.IsZero() {
+		return decimal.Zero
+	}
+	produtividadeBase := somaProdEsperadaPonderada.Div(areaTotalPlanejada)
+
+	// Ajustar baseado na tendência histórica, se disponível
+	if len(historicoProdutividadeMediaAnual) >= 2 {
+		tendencia := CalcularTendenciaProducao(historicoProdutividadeMediaAnual) // %
+		// Aplicar um fator de ajuste baseado na tendência (ex: 50% da tendência)
+		// Evitar ajustes muito agressivos. Limitar o impacto da tendência.
+		fatorAjusteTendencia := decimal.NewFromInt(1).Add(tendencia.Div(decimal.NewFromInt(200))) // Ex: 1 + (tendencia / 2) / 100
+
+		// Limitar o fator de ajuste para evitar distorções grandes (ex: entre 0.9 e 1.1)
+		if fatorAjusteTendencia.GreaterThan(decimal.NewFromFloat(1.1)) {
+			fatorAjusteTendencia = decimal.NewFromFloat(1.1)
+		} else if fatorAjusteTendencia.LessThan(decimal.NewFromFloat(0.9)) {
+			fatorAjusteTendencia = decimal.NewFromFloat(0.9)
+		}
+		produtividadeBase = produtividadeBase.Mul(fatorAjusteTendencia)
+	}
+
+	return produtividadeBase.RoundBank(2)
 }
 
-// CalcularIndicadorSaude calcula um indicador geral de saúde da fazenda
+// CalcularIndicadorSaude calcula um indicador geral de saúde da fazenda (escala 0-100)
 func CalcularIndicadorSaude(
-	talhoes []models.Talhao,
-	estoque []models.EstoqueItem,
-	tarefas []models.Tarefa,
-	transacoes []models.FinanceiroTransacao,
+	produtividadeMediaSafraAtual decimal.Decimal, // Ex: utils.CalcularProdutividadeMedia(talhoesDaSafra)
+	metaProdutividade decimal.Decimal, // Meta de produtividade para a fazenda
+	eficienciaEstoque decimal.Decimal, // Ex: utils.CalcularEficienciaEstoque(estoque)
+	eficienciaOperacional decimal.Decimal, // Ex: utils.CalcularEficienciaOperacional(tarefasRecentes, 30*24*time.Hour)
+	margemLucroAtual decimal.Decimal, // Ex: utils.CalcularMargemLucro(receitasPeriodo, despesasPeriodo)
+	metaMargemLucro decimal.Decimal,
 ) decimal.Decimal {
-	if len(talhoes) == 0 {
+	pontuacaoTotal := decimal.Zero
+	pesosTotais := decimal.Zero
+
+	// Saúde da Produção (Peso: 30)
+	if !metaProdutividade.IsZero() {
+		pesosTotais = pesosTotais.Add(decimal.NewFromInt(30))
+		// Pontuação baseada em quão perto/acima da meta está a produtividade
+		// Ex: Se produtividade >= meta, pontuação = 30. Se 80% da meta, pontuação = 0.8 * 30.
+		// Limitar pontuação a no máximo o peso.
+		pontuacaoProd := produtividadeMediaSafraAtual.Div(metaProdutividade).Mul(decimal.NewFromInt(30))
+		if pontuacaoProd.GreaterThan(decimal.NewFromInt(30)) {
+			pontuacaoProd = decimal.NewFromInt(30)
+		}
+		if pontuacaoProd.LessThan(decimal.Zero) { // Caso produtividade seja negativa (improvável)
+			pontuacaoProd = decimal.Zero
+		}
+		pontuacaoTotal = pontuacaoTotal.Add(pontuacaoProd)
+	}
+
+	// Saúde do Estoque (Peso: 20)
+	// Eficiência de estoque já é um percentual (0-100)
+	pesosTotais = pesosTotais.Add(decimal.NewFromInt(20))
+	pontuacaoEstoque := eficienciaEstoque.Mul(decimal.NewFromInt(20)).Div(decimal.NewFromInt(100))
+	pontuacaoTotal = pontuacaoTotal.Add(pontuacaoEstoque)
+
+	// Saúde Operacional (Peso: 25)
+	// Eficiência operacional já é um percentual (0-100)
+	pesosTotais = pesosTotais.Add(decimal.NewFromInt(25))
+	pontuacaoOperacional := eficienciaOperacional.Mul(decimal.NewFromInt(25)).Div(decimal.NewFromInt(100))
+	pontuacaoTotal = pontuacaoTotal.Add(pontuacaoOperacional)
+
+	// Saúde Financeira (Peso: 25)
+	if !metaMargemLucro.IsZero() { // Considerar se a meta de margem é positiva
+		pesosTotais = pesosTotais.Add(decimal.NewFromInt(25))
+		// Pontuação baseada na margem de lucro em relação à meta.
+		// Se margem >= meta, pontuação = 25. Se margem = 0 e meta > 0, pontuação pode ser menor.
+		// Se margem < 0, pontuação negativa ou zero.
+		pontuacaoFin := decimal.Zero
+		if margemLucroAtual.GreaterThanOrEqual(metaMargemLucro) {
+			pontuacaoFin = decimal.NewFromInt(25)
+		} else if margemLucroAtual.GreaterThan(decimal.Zero) { // Lucro positivo mas abaixo da meta
+			// Proporcional à meta, mas não menos que um valor (ex: 5)
+			prop := margemLucroAtual.Div(metaMargemLucro)
+			pontuacaoFin = prop.Mul(decimal.NewFromInt(25))
+			if pontuacaoFin.LessThan(decimal.NewFromInt(5)) && margemLucroAtual.GreaterThan(decimal.Zero) { // Garante um mínimo se lucro > 0
+				// pontuacaoFin = decimal.NewFromInt(5)
+			}
+		} else { // Margem zero ou negativa
+			// pontuacaoFin = decimal.Zero // Ou até negativa se a escala permitir
+		}
+		if pontuacaoFin.GreaterThan(decimal.NewFromInt(25)) {
+			pontuacaoFin = decimal.NewFromInt(25)
+		}
+		if pontuacaoFin.LessThan(decimal.Zero) {
+			pontuacaoFin = decimal.Zero
+		}
+		pontuacaoTotal = pontuacaoTotal.Add(pontuacaoFin)
+	}
+
+	if pesosTotais.IsZero() {
 		return decimal.Zero
 	}
 
-	pontuacaoTotal := decimal.Zero
-
-	// Saúde dos talhões (25%)
-	talhoesAtivos := 0
-	for _, talhao := range talhoes {
-		if talhao.Status != "Pousio" {
-			talhoesAtivos++
-		}
+	// Normalizar para 0-100
+	indicadorSaude := pontuacaoTotal.Div(pesosTotais).Mul(decimal.NewFromInt(100))
+	if indicadorSaude.GreaterThan(decimal.NewFromInt(100)) {
+		return decimal.NewFromInt(100)
 	}
-	saudeTalhoes := decimal.NewFromInt(int64(talhoesAtivos)).
-		Div(decimal.NewFromInt(int64(len(talhoes)))).
-		Mul(decimal.NewFromInt(25))
-	pontuacaoTotal = pontuacaoTotal.Add(saudeTalhoes)
+	if indicadorSaude.LessThan(decimal.Zero) {
+		return decimal.Zero
+	}
 
-	// Saúde do estoque (25%)
-	saudeEstoque := CalcularEficienciaEstoque(estoque).
-		Mul(decimal.NewFromFloat(0.25))
-	pontuacaoTotal = pontuacaoTotal.Add(saudeEstoque)
-
-	// Eficiência operacional (25%)
-	eficienciaOp := CalcularEficienciaOperacional(tarefas, 30*24*time.Hour).
-		Mul(decimal.NewFromFloat(0.25))
-	pontuacaoTotal = pontuacaoTotal.Add(eficienciaOp)
-
-	// Saúde financeira (25%)
-	saudeFinanceira := calcularSaudeFinanceira(transacoes).
-		Mul(decimal.NewFromFloat(0.25))
-	pontuacaoTotal = pontuacaoTotal.Add(saudeFinanceira)
-
-	return pontuacaoTotal
+	return indicadorSaude.RoundBank(0)
 }
 
-// calcularSaudeFinanceira é uma função auxiliar para calcular saúde financeira
-func calcularSaudeFinanceira(transacoes []models.FinanceiroTransacao) decimal.Decimal {
+// calcularSaudeFinanceira é uma função auxiliar para calcular saúde financeira (0-100)
+// Esta função pode ser usada por CalcularIndicadorSaude ou diretamente.
+func calcularSaudeFinanceira(transacoes []models.FinanceiroTransacao, metaMargemLucro decimal.Decimal) decimal.Decimal {
 	if len(transacoes) == 0 {
-		return decimal.NewFromInt(50) // Neutro
+		return decimal.NewFromInt(50) // Neutro se não há transações
 	}
-
-	agora := time.Now()
-	inicioMes := time.Date(agora.Year(), agora.Month(), 1, 0, 0, 0, 0, agora.Location())
 
 	var receitas, custos decimal.Decimal
-
 	for _, transacao := range transacoes {
-		if transacao.CreatedAt.After(inicioMes) {
-			if transacao.Tipo == "Receita" {
-				receitas = receitas.Add(transacao.Valor)
-			} else if transacao.Tipo == "Despesa" {
-				custos = custos.Add(transacao.Valor)
-			}
+		if transacao.Tipo == "Receita" {
+			receitas = receitas.Add(transacao.Valor)
+		} else if transacao.Tipo == "Despesa" {
+			custos = custos.Add(transacao.Valor)
 		}
-	}
-
-	if custos.IsZero() {
-		if receitas.GreaterThan(decimal.Zero) {
-			return decimal.NewFromInt(100)
-		}
-		return decimal.NewFromInt(50)
 	}
 
 	margemLucro := CalcularMargemLucro(receitas, custos)
 
-	// Converter margem em score de saúde
-	if margemLucro.GreaterThan(decimal.NewFromInt(30)) {
-		return decimal.NewFromInt(100)
-	} else if margemLucro.GreaterThan(decimal.NewFromInt(15)) {
-		return decimal.NewFromInt(80)
-	} else if margemLucro.GreaterThan(decimal.NewFromInt(5)) {
-		return decimal.NewFromInt(60)
-	} else if margemLucro.GreaterThan(decimal.Zero) {
-		return decimal.NewFromInt(40)
-	} else {
-		return decimal.NewFromInt(20)
+	// Converter margem em score de saúde (0-100)
+	// Se metaMargemLucro é 20%:
+	// margem >= 20% -> 100
+	// margem = 10% (metade da meta) -> 50
+	// margem = 0% -> 25 (se meta > 0)
+	// margem < 0% -> < 25
+	if metaMargemLucro.IsZero() { // Se não há meta, uma margem positiva é boa.
+		if margemLucro.GreaterThan(decimal.NewFromInt(10)) {
+			return decimal.NewFromInt(100)
+		} else if margemLucro.GreaterThan(decimal.Zero) {
+			return decimal.NewFromInt(75)
+		} else if margemLucro.IsZero() {
+			return decimal.NewFromInt(50)
+		}
+		return decimal.NewFromInt(25) // Prejuízo
 	}
+
+	// Com meta definida
+	if margemLucro.GreaterThanOrEqual(metaMargemLucro) {
+		return decimal.NewFromInt(100)
+	}
+	// Se a margem está entre 0 e a meta
+	if margemLucro.GreaterThanOrEqual(decimal.Zero) {
+		// Interpolação linear: score = 50 + 50 * (margem / meta)
+		// Ex: meta=20. margem=10 -> 50 + 50 * 0.5 = 75. margem=0 -> 50.
+		score := decimal.NewFromInt(50).Add(decimal.NewFromInt(50).Mul(margemLucro.Div(metaMargemLucro)))
+		if score.LessThan(decimal.NewFromInt(50)) {
+			score = decimal.NewFromInt(50)
+		} // Garante que se lucro >=0, score >=50
+		return score.RoundBank(0)
+	}
+
+	// Margem negativa (prejuízo)
+	// Score < 50. Ex: se margem = -meta, score = 0.
+	// score = 50 * (1 + margem/meta) (se margem for negativa, margem/meta será negativo)
+	// Ex: meta=20, margem=-10 -> 50 * (1 - 0.5) = 25. margem=-20 -> 50 * (1-1) = 0.
+	score := decimal.NewFromInt(50).Mul(decimal.NewFromInt(1).Add(margemLucro.Div(metaMargemLucro)))
+	if score.LessThan(decimal.Zero) {
+		return decimal.Zero
+	}
+	return score.RoundBank(0)
 }
 
-// CalcularPotencialMelhoria identifica áreas com maior potencial de melhoria
+// CalcularPotencialMelhoria identifica áreas com maior potencial de melhoria (retorna gaps ou %)
 func CalcularPotencialMelhoria(
-	talhoes []models.Talhao,
-	estoque []models.EstoqueItem,
-	tarefas []models.Tarefa,
-) map[string]decimal.Decimal {
-	melhorias := make(map[string]decimal.Decimal)
+	talhoes []models.Talhao, // Com ProdutividadeReal e ProdutividadeEsp
+	estoque []models.EstoqueItem, // Com Quantidade e QuantidadeMin
+	tarefas []models.Tarefa, // Com Status, DataConclusaoPrev
+) map[string]interface{} {
+	melhorias := make(map[string]interface{})
 
-	// Potencial de melhoria na produtividade
-	var gapProdutividade decimal.Decimal
-	var areaTotal decimal.Decimal
-
+	// Potencial de melhoria na produtividade (gap médio em ton/ha)
+	var gapProdutividadeTotal decimal.Decimal
+	var areaConsideradaProd decimal.Decimal
 	for _, talhao := range talhoes {
-		if talhao.ProdutividadeReal.GreaterThan(decimal.Zero) &&
-			talhao.ProdutividadeEsp.GreaterThan(talhao.ProdutividadeReal) {
+		if talhao.ProdutividadeEsp.GreaterThan(talhao.ProdutividadeReal) && talhao.Area.GreaterThan(decimal.Zero) {
 			gap := talhao.ProdutividadeEsp.Sub(talhao.ProdutividadeReal)
-			gapPonderado := gap.Mul(talhao.Area)
-			gapProdutividade = gapProdutividade.Add(gapPonderado)
-			areaTotal = areaTotal.Add(talhao.Area)
+			gapProdutividadeTotal = gapProdutividadeTotal.Add(gap.Mul(talhao.Area))
+			areaConsideradaProd = areaConsideradaProd.Add(talhao.Area)
 		}
 	}
-
-	if !areaTotal.IsZero() {
-		melhorias["produtividade"] = gapProdutividade.Div(areaTotal)
+	if !areaConsideradaProd.IsZero() {
+		melhorias["produtividade_gap_medio_tha"] = gapProdutividadeTotal.Div(areaConsideradaProd).RoundBank(2)
+	} else {
+		melhorias["produtividade_gap_medio_tha"] = decimal.Zero
 	}
 
-	// Potencial de melhoria no estoque
+	// Potencial de melhoria no estoque (% de itens abaixo do mínimo)
 	itensAbaixoMinimo := 0
+	itensComMinimoDefinido := 0
 	for _, item := range estoque {
-		if item.Quantidade.LessThan(item.QuantidadeMin) {
-			itensAbaixoMinimo++
+		if item.QuantidadeMin.GreaterThan(decimal.Zero) {
+			itensComMinimoDefinido++
+			if item.Quantidade.LessThan(item.QuantidadeMin) {
+				itensAbaixoMinimo++
+			}
 		}
 	}
-
-	if len(estoque) > 0 {
-		melhorias["estoque"] = decimal.NewFromInt(int64(itensAbaixoMinimo)).
-			Div(decimal.NewFromInt(int64(len(estoque)))).
-			Mul(decimal.NewFromInt(100))
+	if itensComMinimoDefinido > 0 {
+		melhorias["estoque_perc_itens_abaixo_min"] = decimal.NewFromInt(int64(itensAbaixoMinimo)).
+			Div(decimal.NewFromInt(int64(itensComMinimoDefinido))).
+			Mul(decimal.NewFromInt(100)).RoundBank(2)
+	} else {
+		melhorias["estoque_perc_itens_abaixo_min"] = decimal.Zero
 	}
 
-	// Potencial de melhoria operacional
-	tarefasAtrasadas := 0
+	// Potencial de melhoria operacional (% de tarefas atrasadas)
+	tarefasAtrasadasCount := 0
+	tarefasRelevantesOperacional := 0
 	agora := time.Now()
-
 	for _, tarefa := range tarefas {
-		if tarefa.DataInicio.Before(agora) && tarefa.Status != "Concluído" {
-			tarefasAtrasadas++
+		// Considerar tarefas que não estão concluídas e cuja data prevista de conclusão já passou
+		if tarefa.Status != "Concluído" && tarefa.Status != "Concluída" && tarefa.Status != "Cancelado" && tarefa.Status != "Cancelada" {
+			tarefasRelevantesOperacional++ // Todas as não concluídas/canceladas são relevantes
+			if tarefa.DataConclusaoPrev != nil && agora.After(*tarefa.DataConclusaoPrev) {
+				tarefasAtrasadasCount++
+			}
 		}
 	}
-
-	if len(tarefas) > 0 {
-		melhorias["operacional"] = decimal.NewFromInt(int64(tarefasAtrasadas)).
-			Div(decimal.NewFromInt(int64(len(tarefas)))).
-			Mul(decimal.NewFromInt(100))
+	if tarefasRelevantesOperacional > 0 {
+		melhorias["operacional_perc_tarefas_atrasadas"] = decimal.NewFromInt(int64(tarefasAtrasadasCount)).
+			Div(decimal.NewFromInt(int64(tarefasRelevantesOperacional))).
+			Mul(decimal.NewFromInt(100)).RoundBank(2)
+	} else {
+		melhorias["operacional_perc_tarefas_atrasadas"] = decimal.Zero
 	}
 
 	return melhorias
 }
 
-// CalculateTrend calculates trend between two values
-func CalculateTrend(previous, current decimal.Decimal) string {
+// CalculateTrend calcula a tendência entre dois valores decimais.
+// Retorna "crescente", "decrescente", ou "estavel".
+// thresholdPercent: a mudança percentual mínima para ser considerada uma tendência.
+func CalculateTrend(previous, current, thresholdPercent decimal.Decimal) string {
+	if previous.Equal(current) {
+		return "estavel"
+	}
 	if previous.IsZero() {
 		if current.GreaterThan(decimal.Zero) {
 			return "crescente"
 		}
-		return "estavel"
+		if current.LessThan(decimal.Zero) {
+			return "decrescente" // Se current for negativo e previous zero
+		}
+		return "estavel" // Ambos zero, já tratado
 	}
 
 	difference := current.Sub(previous)
-	percentChange := difference.Div(previous).Mul(decimal.NewFromInt(100))
+	// Evitar divisão por zero se previous for muito pequeno e causar overflow em percentChange
+	// Usar valor absoluto de previous para cálculo de percentual de mudança
+	absPrevious := previous
+	if previous.LessThan(decimal.Zero) {
+		absPrevious = previous.Neg()
+	}
+	if absPrevious.IsZero() { // Segurança adicional, embora coberto acima
+		return "estavel"
+	}
 
-	if percentChange.GreaterThan(decimal.NewFromFloat(5)) {
+	percentChange := difference.Div(absPrevious).Mul(decimal.NewFromInt(100))
+
+	if percentChange.GreaterThan(thresholdPercent) {
 		return "crescente"
-	} else if percentChange.LessThan(decimal.NewFromFloat(-5)) {
+	} else if percentChange.LessThan(thresholdPercent.Neg()) {
 		return "decrescente"
 	}
 	return "estavel"
 }
 
-// CalculateFinancialAnalytics calculates comprehensive financial analytics for a user
-func CalculateFinancialAnalytics(userID string, dataInicio, dataFim time.Time) map[string]interface{} {
+// CalculateFinancialAnalytics calcula análises financeiras abrangentes.
+// transacoesPeriodoAtual: transações do período de análise.
+// transacoesPeriodoAnterior: transações do período imediatamente anterior (opcional, para cálculo de tendências).
+func CalculateFinancialAnalytics(
+	transacoesPeriodoAtual []models.FinanceiroTransacao,
+	transacoesPeriodoAnterior []models.FinanceiroTransacao, // Pode ser nil ou vazio
+	dataInicio time.Time,
+	dataFim time.Time,
+) map[string]interface{} {
 	analytics := make(map[string]interface{})
 
-	// Calculate total revenue and expenses
-	var totalReceitas, totalDespesas decimal.Decimal
+	var totalReceitasAtual, totalDespesasAtual decimal.Decimal
+	categoriasContasAtual := make(map[string]decimal.Decimal) // Usar nome da conta para agrupar
 
-	// This would need database access, but for now return placeholder structure
-	// In real implementation, you would query FinanceiroTransacao table
+	for _, t := range transacoesPeriodoAtual {
+		chaveCategoria := "Outras"
+		if t.Conta != nil && t.Conta.Nome != "" { // Assumindo que FinanceiroTransacao tem *models.Conta e Conta tem Nome
+			chaveCategoria = t.Conta.Nome
+		} else if t.Categoria != "" { // Fallback para o campo Categoria se Conta não estiver disponível
+			chaveCategoria = t.Categoria
+		}
+
+		if t.Tipo == "Receita" {
+			totalReceitasAtual = totalReceitasAtual.Add(t.Valor)
+			categoriasContasAtual[chaveCategoria] = categoriasContasAtual[chaveCategoria].Add(t.Valor)
+		} else if t.Tipo == "Despesa" {
+			totalDespesasAtual = totalDespesasAtual.Add(t.Valor)
+			// Para despesas, podemos armazenar como positivo e identificar pelo tipo da conta,
+			// ou armazenar como negativo para somar diretamente no saldo.
+			// Vamos manter positivo e o frontend/relatório lida com a exibição.
+			categoriasContasAtual[chaveCategoria] = categoriasContasAtual[chaveCategoria].Add(t.Valor)
+		}
+	}
 
 	analytics["periodo"] = map[string]interface{}{
 		"inicio": dataInicio.Format("2006-01-02"),
 		"fim":    dataFim.Format("2006-01-02"),
 	}
 
+	saldoLiquidoAtual := totalReceitasAtual.Sub(totalDespesasAtual)
+	margemLucroAtual := CalcularMargemLucro(totalReceitasAtual, totalDespesasAtual)
+
 	analytics["resumo"] = map[string]interface{}{
-		"total_receitas": totalReceitas,
-		"total_despesas": totalDespesas,
-		"saldo_liquido":  totalReceitas.Sub(totalDespesas),
-		"margem_lucro":   CalcularMargemLucro(totalReceitas, totalDespesas),
+		"total_receitas": totalReceitasAtual,
+		"total_despesas": totalDespesasAtual,
+		"saldo_liquido":  saldoLiquidoAtual,
+		"margem_lucro":   margemLucroAtual,
 	}
 
-	analytics["categorias"] = map[string]interface{}{
-		"insumos":      decimal.Zero,
-		"mao_de_obra":  decimal.Zero,
-		"combustivel":  decimal.Zero,
-		"equipamentos": decimal.Zero,
-		"vendas":       decimal.Zero,
-		"outros":       decimal.Zero,
+	// Estrutura para categorias com tipo (Receita/Despesa)
+	categoriasResultado := make(map[string]map[string]decimal.Decimal) // Ex: {"Venda de Soja": {"Receita": D("1000")}}
+	for _, t := range transacoesPeriodoAtual {
+		chaveCategoria := "Outras"
+		if t.Conta != nil && t.Conta.Nome != "" {
+			chaveCategoria = t.Conta.Nome
+		} else if t.Categoria != "" {
+			chaveCategoria = t.Categoria
+		}
+
+		if _, ok := categoriasResultado[chaveCategoria]; !ok {
+			categoriasResultado[chaveCategoria] = make(map[string]decimal.Decimal)
+		}
+		categoriasResultado[chaveCategoria][t.Tipo] = categoriasResultado[chaveCategoria][t.Tipo].Add(t.Valor)
 	}
+	analytics["categorias_detalhadas"] = categoriasResultado
+	analytics["categorias_somadas"] = categoriasContasAtual // Mantém a versão anterior para compatibilidade ou uso direto
+
+	// Cálculo de Tendências
+	var totalReceitasAnterior, totalDespesasAnterior decimal.Decimal
+	if transacoesPeriodoAnterior != nil && len(transacoesPeriodoAnterior) > 0 {
+		for _, t := range transacoesPeriodoAnterior {
+			if t.Tipo == "Receita" {
+				totalReceitasAnterior = totalReceitasAnterior.Add(t.Valor)
+			} else if t.Tipo == "Despesa" {
+				totalDespesasAnterior = totalDespesasAnterior.Add(t.Valor)
+			}
+		}
+	}
+
+	// saldoLiquidoAnterior := totalReceitasAnterior.Sub(totalDespesasAnterior)
+	margemLucroAnterior := CalcularMargemLucro(totalReceitasAnterior, totalDespesasAnterior)
+	thresholdTendencia := decimal.NewFromInt(5) // Tendência se > 5% de variação
 
 	analytics["tendencias"] = map[string]interface{}{
-		"receitas": "estavel",
-		"despesas": "estavel",
-		"margem":   "estavel",
+		"receitas": CalculateTrend(totalReceitasAnterior, totalReceitasAtual, thresholdTendencia),
+		"despesas": CalculateTrend(totalDespesasAnterior, totalDespesasAtual, thresholdTendencia),
+		"margem":   CalculateTrend(margemLucroAnterior, margemLucroAtual, thresholdTendencia),
+		// "saldo_liquido": CalculateTrend(saldoLiquidoAnterior, saldoLiquidoAtual, thresholdTendencia),
 	}
 
 	return analytics

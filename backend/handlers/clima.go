@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
 	"agronexus-backend/database"
 	"agronexus-backend/models"
+	"agronexus-backend/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -14,57 +16,151 @@ import (
 
 // GetClimaAtual returns current weather conditions
 func GetClimaAtual(c *gin.Context) {
-	_ = c.GetString("user_id") // We'll use this later for actual API integration
+	userID := c.GetString("user_id")
 
-	// Mock current weather data (in production, this would come from a weather API)
-	climaAtual := gin.H{
-		"temperatura":         24,
-		"umidade":             65,
-		"precipitacao":        0,
-		"velocidade_vento":    12,
-		"direcao_vento":       "NE",
-		"pressao_atmosferica": 1013,
-		"indice_uv":           7,
-		"visibilidade":        10,
-		"condicao":            "Ensolarado",
-		"ultima_atualizacao":  time.Now(),
-		"localizacao":         "Fazenda Central",
+	// Initialize weather service
+	weatherService := services.NewWeatherService()
+
+	// Try to get user's farm coordinates if available
+	var usuario models.User
+	lat := -15.7801 // Central Brazil latitude (default)
+	lon := -47.9292 // Central Brazil longitude (default)
+
+	if err := database.GetDB().Where("id = ?", userID).First(&usuario).Error; err == nil {
+		// Parse coordinates if available in user's farm
+		if usuario.FarmCoordinates != "" {
+			// You might need to implement coordinate parsing here
+			// For now, using default coordinates
+		}
+	}
+
+	// Get current weather from service
+	userUUID, err := uuid.Parse(userID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+
+	dadosClimaticos, err := weatherService.GetCurrentWeather(userUUID, lat, lon)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "Erro ao buscar dados climáticos",
+			"details": err.Error(),
+		})
+		return
 	}
 
 	// Save to database for historical purposes
-	// TODO: Fix decimal conversions
-	// dadosClimaticos := models.DadosClimaticos{
-	//	UserID:             uuid.MustParse(userID),
-	//	DataColeta:         time.Now(),
-	//	Temperatura:        decimal.NewFromInt(24),
-	//	Umidade:            decimal.NewFromInt(65),
-	//	Precipitacao:       decimal.NewFromInt(0),
-	//	VelocidadeVento:    decimal.NewFromInt(12),
-	//	DirecaoVento:       "NE",
-	//	PressaoAtmosferica: decimal.NewFromInt(1013),
-	//	IndiceUV:           decimal.NewFromInt(7),
-	//	Visibilidade:       decimal.NewFromInt(10),
-	//	Fonte:              "API",
-	// }
-	// database.DB.Create(&dadosClimaticos)
+	if err := database.GetDB().Create(dadosClimaticos).Error; err != nil {
+		// Log error but don't fail the request
+		// log.Printf("Erro ao salvar dados climáticos: %v", err)
+	}
+
+	// Convert to response format
+	temp, _ := dadosClimaticos.Temperatura.Float64()
+	umidade, _ := dadosClimaticos.Umidade.Float64()
+	precipitacao, _ := dadosClimaticos.Precipitacao.Float64()
+	vento, _ := dadosClimaticos.VelocidadeVento.Float64()
+	pressao, _ := dadosClimaticos.PressaoAtmosferica.Float64()
+	visibilidade, _ := dadosClimaticos.Visibilidade.Float64()
+	indiceUV, _ := dadosClimaticos.IndiceUV.Float64()
+
+	climaAtual := gin.H{
+		"temperatura":         temp,
+		"umidade":             umidade,
+		"precipitacao":        precipitacao,
+		"velocidade_vento":    vento,
+		"direcao_vento":       dadosClimaticos.DirecaoVento,
+		"pressao_atmosferica": pressao,
+		"indice_uv":           indiceUV,
+		"visibilidade":        visibilidade,
+		"nebulosidade":        dadosClimaticos.Nebulosidade,
+		"localizacao":         dadosClimaticos.Localizacao,
+		"fonte":               dadosClimaticos.Fonte,
+		"ultima_atualizacao":  dadosClimaticos.DataColeta,
+	}
 
 	c.JSON(http.StatusOK, climaAtual)
 }
 
 // GetPrevisaoTempo returns weather forecast for the next 7 days
 func GetPrevisaoTempo(c *gin.Context) {
-	// Mock weather forecast data
-	previsao := []gin.H{
-		{"dia": "Dom", "temp": "20°/28°", "condicao": "☀️", "precipitacao": 10},
-		{"dia": "Seg", "temp": "18°/25°", "condicao": "🌧️", "precipitacao": 80},
-		{"dia": "Ter", "temp": "19°/26°", "condicao": "⛅", "precipitacao": 20},
-		{"dia": "Qua", "temp": "21°/29°", "condicao": "☀️", "precipitacao": 5},
-		{"dia": "Qui", "temp": "23°/31°", "condicao": "☀️", "precipitacao": 0},
-		{"dia": "Sex", "temp": "24°/32°", "condicao": "☀️", "precipitacao": 5},
-		{"dia": "Sáb", "temp": "22°/30°", "condicao": "⛅", "precipitacao": 15},
+	userID := c.GetString("user_id")
+
+	// Initialize weather service
+	weatherService := services.NewWeatherService()
+
+	// Try to get user's farm coordinates if available
+	var usuario models.User
+	lat := -15.7801 // Central Brazil latitude (default)
+	lon := -47.9292 // Central Brazil longitude (default)
+
+	if err := database.GetDB().Where("id = ?", userID).First(&usuario).Error; err == nil {
+		// Parse coordinates if available in user's farm
+		if usuario.FarmCoordinates != "" {
+			// You might need to implement coordinate parsing here
+			// For now, using default coordinates
+		}
 	}
 
-	c.JSON(http.StatusOK, previsao)
+	// Get weather forecast from service
+	userUUID, err := uuid.Parse(userID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+
+	previsoes, err := weatherService.GetWeatherForecast(userUUID, lat, lon)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "Erro ao buscar previsão do tempo",
+			"details": err.Error(),
+		})
+		return
+	}
+
+	// Convert to response format
+	var previsaoFormatada []gin.H
+	for _, previsao := range previsoes {
+		temp, _ := previsao.Temperatura.Float64()
+		tempMin, _ := previsao.TemperaturaMin.Float64()
+		tempMax, _ := previsao.TemperaturaMax.Float64()
+		precipitacao, _ := previsao.Precipitacao.Float64()
+		umidade, _ := previsao.Umidade.Float64()
+		vento, _ := previsao.VelocidadeVento.Float64()
+
+		// Format day
+		dia := previsao.DataColeta.Format("Mon")
+		if previsao.DataColeta.Format("2006-01-02") == time.Now().Format("2006-01-02") {
+			dia = "Hoje"
+		}
+
+		// Determine weather condition icon based on temperature and precipitation
+		condicao := "☀️" // sunny
+		if precipitacao > 10 {
+			condicao = "🌧️" // rainy
+		} else if precipitacao > 0 {
+			condicao = "⛅" // cloudy
+		}
+
+		previsaoItem := gin.H{
+			"dia":              dia,
+			"data":             previsao.DataColeta.Format("2006-01-02"),
+			"temp":             temp,
+			"temp_min":         tempMin,
+			"temp_max":         tempMax,
+			"temp_formatada":   formatTemperature(tempMin, tempMax),
+			"condicao":         condicao,
+			"precipitacao":     precipitacao,
+			"umidade":          umidade,
+			"velocidade_vento": vento,
+			"direcao_vento":    previsao.DirecaoVento,
+		}
+
+		previsaoFormatada = append(previsaoFormatada, previsaoItem)
+	}
+
+	c.JSON(http.StatusOK, previsaoFormatada)
 }
 
 // GetSistemasIrrigacao returns irrigation systems for the current user
@@ -72,7 +168,7 @@ func GetSistemasIrrigacao(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	var sistemas []models.SistemaIrrigacao
-	result := database.DB.Where("user_id = ?", userID).
+	result := database.GetDB().Where("user_id = ?", userID).
 		Preload("Talhao").
 		Find(&sistemas)
 	if result.Error != nil {
@@ -123,14 +219,14 @@ func CreateSistemaIrrigacao(c *gin.Context) {
 		sistema.Status = "Inativo"
 	}
 
-	result := database.DB.Create(&sistema)
+	result := database.GetDB().Create(&sistema)
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create irrigation system"})
 		return
 	}
 
 	// Load talhao relationship
-	database.DB.Preload("Talhao").First(&sistema, sistema.ID)
+	database.GetDB().Preload("Talhao").First(&sistema, sistema.ID)
 
 	c.JSON(http.StatusCreated, sistema)
 }
@@ -141,7 +237,7 @@ func UpdateSistemaIrrigacao(c *gin.Context) {
 	sistemaID := c.Param("id")
 
 	var sistema models.SistemaIrrigacao
-	result := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema)
+	result := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema)
 	if result.Error != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Irrigation system not found"})
 		return
@@ -158,7 +254,7 @@ func UpdateSistemaIrrigacao(c *gin.Context) {
 	delete(updateData, "user_id")
 	delete(updateData, "talhao_id")
 
-	result = database.DB.Model(&sistema).Updates(updateData)
+	result = database.GetDB().Model(&sistema).Updates(updateData)
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update irrigation system"})
 		return
@@ -172,7 +268,7 @@ func GetAlertasClimaticos(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	var alertas []models.AlertaClimatico
-	result := database.DB.Where("user_id = ? AND ativo = ?", userID, true).
+	result := database.GetDB().Where("user_id = ? AND ativo = ?", userID, true).
 		Order("data_inicio DESC").
 		Find(&alertas)
 	if result.Error != nil {
@@ -221,7 +317,7 @@ func CreateAlertaClimatico(c *gin.Context) {
 		Visualizado:  false,
 	}
 
-	result := database.DB.Create(&alerta)
+	result := database.GetDB().Create(&alerta)
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create weather alert"})
 		return
@@ -235,37 +331,158 @@ func GetIrrigacaoStats(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	var stats struct {
-		SistemasAtivos   int64   `json:"sistemas_ativos"`
-		SistemasPausados int64   `json:"sistemas_pausados"`
-		VolumeHoje       float64 `json:"volume_hoje"`
-		UmidadeMedia     float64 `json:"umidade_media"`
+		SistemasAtivos   int64           `json:"sistemas_ativos"`
+		SistemasPausados int64           `json:"sistemas_pausados"`
+		SistemasInativos int64           `json:"sistemas_inativos"`
+		TotalSistemas    int64           `json:"total_sistemas"`
+		VolumeHoje       decimal.Decimal `json:"volume_hoje"`
+		VolumeOntem      decimal.Decimal `json:"volume_ontem"`
+		VolumeSemana     decimal.Decimal `json:"volume_semana"`
+		VolumeMes        decimal.Decimal `json:"volume_mes"`
+		UmidadeMedia     decimal.Decimal `json:"umidade_media"`
+		UmidadeMinima    decimal.Decimal `json:"umidade_minima"`
+		UmidadeMaxima    decimal.Decimal `json:"umidade_maxima"`
+		AreaTotal        decimal.Decimal `json:"area_total"`
+		AreaIrrigada     decimal.Decimal `json:"area_irrigada"`
+		EficienciaMedia  decimal.Decimal `json:"eficiencia_media"`
+		ConsumoEnergia   decimal.Decimal `json:"consumo_energia"`
+		CustoOperacional decimal.Decimal `json:"custo_operacional"`
+		ProximaIrrigacao *time.Time      `json:"proxima_irrigacao"`
+		AlertasAtivos    int64           `json:"alertas_ativos"`
 	}
 
-	// Active systems
-	database.DB.Model(&models.SistemaIrrigacao{}).
+	db := database.GetDB()
+
+	// Count systems by status
+	db.Model(&models.SistemaIrrigacao{}).
 		Where("user_id = ? AND status = ?", userID, "Ativo").
 		Count(&stats.SistemasAtivos)
 
-	// Paused systems
-	database.DB.Model(&models.SistemaIrrigacao{}).
+	db.Model(&models.SistemaIrrigacao{}).
 		Where("user_id = ? AND status = ?", userID, "Pausado").
 		Count(&stats.SistemasPausados)
 
-	// Volume today (mock value)
-	stats.VolumeHoje = 75.0
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND status = ?", userID, "Inativo").
+		Count(&stats.SistemasInativos)
 
-	// Average humidity from current umidade_atual field
-	var avgHumidity decimal.Decimal
-	err := database.DB.Model(&models.SistemaIrrigacao{}).
+	db.Model(&models.SistemaIrrigacao{}).
 		Where("user_id = ?", userID).
-		Select("COALESCE(AVG(umidade_atual), 0)").
-		Scan(&avgHumidity).Error
+		Count(&stats.TotalSistemas)
 
-	if err != nil {
-		stats.UmidadeMedia = 0
-	} else {
-		stats.UmidadeMedia, _ = avgHumidity.Float64()
+	// Calculate volume statistics
+	hoje := time.Now().Truncate(24 * time.Hour)
+	ontem := hoje.Add(-24 * time.Hour)
+	inicioSemana := hoje.AddDate(0, 0, -int(hoje.Weekday()))
+	inicioMes := time.Date(hoje.Year(), hoje.Month(), 1, 0, 0, 0, 0, hoje.Location())
+
+	// Volume hoje
+	var volumeHoje decimal.Decimal
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND ultima_irrigacao >= ? AND ultima_irrigacao < ?", userID, hoje, hoje.Add(24*time.Hour)).
+		Select("COALESCE(SUM(volume_aplicado), 0)").
+		Scan(&volumeHoje)
+	stats.VolumeHoje = volumeHoje
+
+	// Volume ontem
+	var volumeOntem decimal.Decimal
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND ultima_irrigacao >= ? AND ultima_irrigacao < ?", userID, ontem, hoje).
+		Select("COALESCE(SUM(volume_aplicado), 0)").
+		Scan(&volumeOntem)
+	stats.VolumeOntem = volumeOntem
+
+	// Volume da semana
+	var volumeSemana decimal.Decimal
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND ultima_irrigacao >= ?", userID, inicioSemana).
+		Select("COALESCE(SUM(volume_aplicado), 0)").
+		Scan(&volumeSemana)
+	stats.VolumeSemana = volumeSemana
+
+	// Volume do mês
+	var volumeMes decimal.Decimal
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND ultima_irrigacao >= ?", userID, inicioMes).
+		Select("COALESCE(SUM(volume_aplicado), 0)").
+		Scan(&volumeMes)
+	stats.VolumeMes = volumeMes
+
+	// Humidity statistics
+	var umidadeMedia, umidadeMin, umidadeMax decimal.Decimal
+	err := db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND umidade_atual > 0", userID).
+		Select("COALESCE(AVG(umidade_atual), 0)").
+		Scan(&umidadeMedia).Error
+
+	if err == nil {
+		stats.UmidadeMedia = umidadeMedia
+
+		db.Model(&models.SistemaIrrigacao{}).
+			Where("user_id = ? AND umidade_atual > 0", userID).
+			Select("COALESCE(MIN(umidade_atual), 0)").
+			Scan(&umidadeMin)
+		stats.UmidadeMinima = umidadeMin
+
+		db.Model(&models.SistemaIrrigacao{}).
+			Where("user_id = ? AND umidade_atual > 0", userID).
+			Select("COALESCE(MAX(umidade_atual), 0)").
+			Scan(&umidadeMax)
+		stats.UmidadeMaxima = umidadeMax
 	}
+
+	// Area statistics
+	var areaTotal, areaIrrigada decimal.Decimal
+	db.Table("talhoes").
+		Where("user_id = ?", userID).
+		Select("COALESCE(SUM(area), 0)").
+		Scan(&areaTotal)
+	stats.AreaTotal = areaTotal
+
+	// Area irrigada (talhões com sistemas ativos)
+	db.Table("talhoes").
+		Joins("JOIN sistema_irrigacaos ON talhoes.id = sistema_irrigacaos.talhao_id").
+		Where("talhoes.user_id = ? AND sistema_irrigacaos.status = ?", userID, "Ativo").
+		Select("COALESCE(SUM(DISTINCT talhoes.area), 0)").
+		Scan(&areaIrrigada)
+	stats.AreaIrrigada = areaIrrigada
+
+	// Calculate efficiency (simplified - percentage of area irrigated)
+	if !areaTotal.IsZero() {
+		eficiencia := areaIrrigada.Div(areaTotal).Mul(decimal.NewFromInt(100))
+		stats.EficienciaMedia = eficiencia
+	} else {
+		stats.EficienciaMedia = decimal.Zero
+	}
+
+	// Energy consumption
+	var consumoEnergia decimal.Decimal
+	db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND status = ?", userID, "Ativo").
+		Select("COALESCE(SUM(consumo_energia), 0)").
+		Scan(&consumoEnergia)
+	stats.ConsumoEnergia = consumoEnergia
+
+	// Operational cost estimation (simplified - based on energy consumption)
+	// Assuming R$ 0.50 per kWh
+	custoKwh := decimal.NewFromFloat(0.50)
+	stats.CustoOperacional = consumoEnergia.Mul(custoKwh)
+
+	// Next irrigation time
+	var proximaIrrigacao time.Time
+	err = db.Model(&models.SistemaIrrigacao{}).
+		Where("user_id = ? AND proxima_irrigacao IS NOT NULL AND status IN (?)", userID, []string{"Ativo", "Programado"}).
+		Select("MIN(proxima_irrigacao)").
+		Scan(&proximaIrrigacao).Error
+
+	if err == nil && !proximaIrrigacao.IsZero() {
+		stats.ProximaIrrigacao = &proximaIrrigacao
+	}
+
+	// Active alerts count
+	db.Model(&models.AlertaClimatico{}).
+		Where("user_id = ? AND ativo = ?", userID, true).
+		Count(&stats.AlertasAtivos)
 
 	c.JSON(http.StatusOK, stats)
 }
@@ -285,7 +502,7 @@ func ControlarIrrigacao(c *gin.Context) {
 	}
 
 	var sistema models.SistemaIrrigacao
-	result := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema)
+	result := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema)
 	if result.Error != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Irrigation system not found"})
 		return
@@ -308,7 +525,7 @@ func ControlarIrrigacao(c *gin.Context) {
 		return
 	}
 
-	result = database.DB.Save(&sistema)
+	result = database.GetDB().Save(&sistema)
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to control irrigation system"})
 		return
@@ -325,7 +542,7 @@ func GetDadosClimaticos(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	var dados []models.DadosClimaticos
-	if err := database.DB.Where("user_id = ?", userID).Order("data DESC").Find(&dados).Error; err != nil {
+	if err := database.GetDB().Where("user_id = ?", userID).Order("data_coleta DESC").Find(&dados).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar dados climáticos"})
 		return
 	}
@@ -366,7 +583,7 @@ func CreateDadosClimaticos(c *gin.Context) {
 		Fonte:              "Manual",
 	}
 
-	if err := database.DB.Create(&dados).Error; err != nil {
+	if err := database.GetDB().Create(&dados).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar dados climáticos"})
 		return
 	}
@@ -380,7 +597,7 @@ func GetDadosClimatico(c *gin.Context) {
 	dadosID := c.Param("id")
 
 	var dados models.DadosClimaticos
-	if err := database.DB.Where("id = ? AND user_id = ?", dadosID, userID).First(&dados).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", dadosID, userID).First(&dados).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Dados climáticos não encontrados"})
 		return
 	}
@@ -394,7 +611,7 @@ func UpdateDadosClimaticos(c *gin.Context) {
 	dadosID := c.Param("id")
 
 	var dados models.DadosClimaticos
-	if err := database.DB.Where("id = ? AND user_id = ?", dadosID, userID).First(&dados).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", dadosID, userID).First(&dados).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Dados climáticos não encontrados"})
 		return
 	}
@@ -438,7 +655,7 @@ func UpdateDadosClimaticos(c *gin.Context) {
 
 	dados.UpdatedAt = time.Now()
 
-	if err := database.DB.Save(&dados).Error; err != nil {
+	if err := database.GetDB().Save(&dados).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar dados climáticos"})
 		return
 	}
@@ -451,7 +668,7 @@ func DeleteDadosClimaticos(c *gin.Context) {
 	userID := c.GetString("user_id")
 	dadosID := c.Param("id")
 
-	result := database.DB.Where("id = ? AND user_id = ?", dadosID, userID).Delete(&models.DadosClimaticos{})
+	result := database.GetDB().Where("id = ? AND user_id = ?", dadosID, userID).Delete(&models.DadosClimaticos{})
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao excluir dados climáticos"})
 		return
@@ -471,7 +688,7 @@ func GetSistemaIrrigacao(c *gin.Context) {
 	sistemaID := c.Param("id")
 
 	var sistema models.SistemaIrrigacao
-	if err := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).Preload("Talhao").First(&sistema).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Sistema de irrigação não encontrado"})
 		return
 	}
@@ -484,7 +701,7 @@ func DeleteSistemaIrrigacao(c *gin.Context) {
 	userID := c.GetString("user_id")
 	sistemaID := c.Param("id")
 
-	result := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).Delete(&models.SistemaIrrigacao{})
+	result := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).Delete(&models.SistemaIrrigacao{})
 	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao excluir sistema de irrigação"})
 		return
@@ -504,20 +721,19 @@ func AtivarSistemaIrrigacao(c *gin.Context) {
 	sistemaID := c.Param("id")
 
 	var sistema models.SistemaIrrigacao
-	if err := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Sistema de irrigação não encontrado"})
 		return
 	}
 
 	sistema.Status = "Ativo"
-	agora := time.Now()
-	sistema.UltimaIrrigacao = &agora
-	proxima := agora.Add(24 * time.Hour)
+	now := time.Now()
+	sistema.UltimaIrrigacao = &now
+	proxima := now.Add(24 * time.Hour)
 	sistema.ProximaIrrigacao = &proxima
-	sistema.UpdatedAt = time.Now()
 
-	if err := database.DB.Save(&sistema).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao ativar sistema"})
+	if err := database.GetDB().Save(&sistema).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao ativar sistema de irrigação"})
 		return
 	}
 
@@ -533,16 +749,15 @@ func DesativarSistemaIrrigacao(c *gin.Context) {
 	sistemaID := c.Param("id")
 
 	var sistema models.SistemaIrrigacao
-	if err := database.DB.Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", sistemaID, userID).First(&sistema).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Sistema de irrigação não encontrado"})
 		return
 	}
 
 	sistema.Status = "Inativo"
-	sistema.UpdatedAt = time.Now()
 
-	if err := database.DB.Save(&sistema).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao desativar sistema"})
+	if err := database.GetDB().Save(&sistema).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao desativar sistema de irrigação"})
 		return
 	}
 
@@ -558,7 +773,7 @@ func GetAlertaClimatico(c *gin.Context) {
 	alertaID := c.Param("id")
 
 	var alerta models.AlertaClimatico
-	if err := database.DB.Where("id = ? AND user_id = ?", alertaID, userID).First(&alerta).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", alertaID, userID).First(&alerta).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Alerta climático não encontrado"})
 		return
 	}
@@ -572,16 +787,20 @@ func UpdateAlertaClimatico(c *gin.Context) {
 	alertaID := c.Param("id")
 
 	var alerta models.AlertaClimatico
-	if err := database.DB.Where("id = ? AND user_id = ?", alertaID, userID).First(&alerta).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND user_id = ?", alertaID, userID).First(&alerta).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Alerta climático não encontrado"})
 		return
 	}
 
 	var req struct {
-		Tipo       *string `json:"tipo"`
-		Severidade *string `json:"severidade"`
-		Mensagem   *string `json:"mensagem"`
-		Ativo      *bool   `json:"ativo"`
+		Tipo         *string    `json:"tipo"`
+		Severidade   *string    `json:"severidade"`
+		Titulo       *string    `json:"titulo"`
+		Descricao    *string    `json:"descricao"`
+		Recomendacao *string    `json:"recomendacao"`
+		DataFim      *time.Time `json:"data_fim"`
+		Ativo        *bool      `json:"ativo"`
+		Visualizado  *bool      `json:"visualizado"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -595,17 +814,27 @@ func UpdateAlertaClimatico(c *gin.Context) {
 	if req.Severidade != nil {
 		alerta.Severidade = *req.Severidade
 	}
-	if req.Mensagem != nil {
-		alerta.Descricao = *req.Mensagem
+	if req.Titulo != nil {
+		alerta.Titulo = *req.Titulo
+	}
+	if req.Descricao != nil {
+		alerta.Descricao = *req.Descricao
+	}
+	if req.Recomendacao != nil {
+		alerta.Recomendacao = *req.Recomendacao
+	}
+	if req.DataFim != nil {
+		alerta.DataFim = req.DataFim
 	}
 	if req.Ativo != nil {
 		alerta.Ativo = *req.Ativo
 	}
+	if req.Visualizado != nil {
+		alerta.Visualizado = *req.Visualizado
+	}
 
-	alerta.UpdatedAt = time.Now()
-
-	if err := database.DB.Save(&alerta).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar alerta"})
+	if err := database.GetDB().Save(&alerta).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar alerta climático"})
 		return
 	}
 
@@ -617,9 +846,9 @@ func DeleteAlertaClimatico(c *gin.Context) {
 	userID := c.GetString("user_id")
 	alertaID := c.Param("id")
 
-	result := database.DB.Where("id = ? AND user_id = ?", alertaID, userID).Delete(&models.AlertaClimatico{})
+	result := database.GetDB().Where("id = ? AND user_id = ?", alertaID, userID).Delete(&models.AlertaClimatico{})
 	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao excluir alerta"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao excluir alerta climático"})
 		return
 	}
 
@@ -636,59 +865,64 @@ func GetClimaEstatisticas(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	// Dados climáticos dos últimos 30 dias
-	var dados []models.DadosClimaticos
-	if err := database.DB.Where("user_id = ? AND data >= ?", userID, time.Now().AddDate(0, 0, -30)).Find(&dados).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar dados climáticos"})
-		return
-	}
+	dataInicio := time.Now().AddDate(0, 0, -30)
+	var dadosClima []models.DadosClimaticos
+	database.GetDB().Where("user_id = ? AND data_coleta >= ?", userID, dataInicio).
+		Order("data_coleta DESC").
+		Find(&dadosClima)
 
 	// Sistemas de irrigação
-	var sistemas []models.SistemaIrrigacao
-	if err := database.DB.Where("user_id = ?", userID).Find(&sistemas).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar sistemas"})
-		return
-	}
+	var totalSistemas, sistemasAtivos int64
+	database.GetDB().Model(&models.SistemaIrrigacao{}).Where("user_id = ?", userID).Count(&totalSistemas)
+	database.GetDB().Model(&models.SistemaIrrigacao{}).Where("user_id = ? AND status = ?", userID, "Ativo").Count(&sistemasAtivos)
 
 	// Alertas ativos
-	var alertas []models.AlertaClimatico
-	if err := database.DB.Where("user_id = ? AND ativo = ?", userID, true).Find(&alertas).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar alertas"})
-		return
-	}
+	var alertasAtivos int64
+	database.GetDB().Model(&models.AlertaClimatico{}).Where("user_id = ? AND ativo = ?", userID, true).Count(&alertasAtivos)
 
 	// Calcular estatísticas
-	var tempMedia, umidadeMedia, precipitacaoTotal float64
-	sistemaAtivos := 0
-
-	if len(dados) > 0 {
-		var somaTemp, somaUmidade, somaPrecipitacao decimal.Decimal
-		for _, dado := range dados {
-			somaTemp = somaTemp.Add(dado.Temperatura)
-			somaUmidade = somaUmidade.Add(dado.Umidade)
-			somaPrecipitacao = somaPrecipitacao.Add(dado.Precipitacao)
+	var temperaturaMedia, umidadeMedia, precipitacaoTotal decimal.Decimal
+	if len(dadosClima) > 0 {
+		var tempSum, umidadeSum, precipSum decimal.Decimal
+		for _, dado := range dadosClima {
+			tempSum = tempSum.Add(dado.Temperatura)
+			umidadeSum = umidadeSum.Add(dado.Umidade)
+			precipSum = precipSum.Add(dado.Precipitacao)
 		}
-
-		// Convert to float for the response
-		tempMedia, _ = somaTemp.Div(decimal.NewFromInt(int64(len(dados)))).Float64()
-		umidadeMedia, _ = somaUmidade.Div(decimal.NewFromInt(int64(len(dados)))).Float64()
-		precipitacaoTotal, _ = somaPrecipitacao.Float64()
-	}
-
-	for _, sistema := range sistemas {
-		if sistema.Status == "Ativo" {
-			sistemaAtivos++
-		}
+		count := decimal.NewFromInt(int64(len(dadosClima)))
+		temperaturaMedia = tempSum.Div(count)
+		umidadeMedia = umidadeSum.Div(count)
+		precipitacaoTotal = precipSum
 	}
 
 	estatisticas := gin.H{
-		"temperatura_media":    tempMedia,
-		"umidade_media":        umidadeMedia,
-		"precipitacao_total":   precipitacaoTotal,
-		"sistemas_irrigacao":   len(sistemas),
-		"sistemas_ativos":      sistemaAtivos,
-		"alertas_ativos":       len(alertas),
-		"registros_climaticos": len(dados),
+		"periodo": gin.H{
+			"inicio": dataInicio.Format("2006-01-02"),
+			"fim":    time.Now().Format("2006-01-02"),
+			"dias":   30,
+		},
+		"clima": gin.H{
+			"temperatura_media":  temperaturaMedia,
+			"umidade_media":      umidadeMedia,
+			"precipitacao_total": precipitacaoTotal,
+			"total_registros":    len(dadosClima),
+		},
+		"irrigacao": gin.H{
+			"total_sistemas":    totalSistemas,
+			"sistemas_ativos":   sistemasAtivos,
+			"sistemas_inativos": totalSistemas - sistemasAtivos,
+		},
+		"alertas": gin.H{
+			"alertas_ativos": alertasAtivos,
+		},
 	}
 
-	c.JSON(http.StatusOK, gin.H{"estatisticas": estatisticas})
+	c.JSON(http.StatusOK, estatisticas)
+}
+
+// Helper functions
+
+// formatTemperature formats temperature range
+func formatTemperature(min, max float64) string {
+	return fmt.Sprintf("%.0f°/%.0f°", min, max)
 }

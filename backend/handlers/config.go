@@ -15,16 +15,51 @@ import (
 
 // ConfigRequest represents the request structure for updating configurations
 type ConfigRequest struct {
-	NotificacaoEmail *bool   `json:"notificacao_email"`
-	NotificacaoSMS   *bool   `json:"notificacao_sms"`
-	NotificacaoPush  *bool   `json:"notificacao_push"`
-	AlertasClima     *bool   `json:"alertas_clima"`
-	AlertasEstoque   *bool   `json:"alertas_estoque"`
-	AlertasTarefas   *bool   `json:"alertas_tarefas"`
-	RelatoriosEmail  *bool   `json:"relatorios_email"`
-	IdiomaInterface  *string `json:"idioma_interface"`
-	UnidadeMedida    *string `json:"unidade_medida"`
-	TimezoneUsuario  *string `json:"timezone_usuario"`
+	PreferenciasNotif *models.PreferenciasNotificacao `json:"preferencias_notificacao"`
+	IdiomaInterface   *string                         `json:"idioma_interface"`
+	UnidadeMedida     *string                         `json:"unidade_medida"`
+	TimezoneUsuario   *string                         `json:"timezone_usuario"`
+}
+
+// getDefaultConfig retorna configurações padrão
+func getDefaultConfig(userID string) models.ConfiguracaoUsuario {
+	userUUID, _ := uuid.Parse(userID) // Em um cenário real, o erro de Parse deve ser tratado
+	return models.ConfiguracaoUsuario{
+		BaseModel: models.BaseModel{
+			ID: uuid.New(),
+		},
+		UserID: userUUID,
+		PreferenciasNotif: models.PreferenciasNotificacao{
+			Email: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: true, Tarefas: false, Estoque: true, Sistema: true,
+			},
+			SMS: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: false, Tarefas: false, Estoque: false, Sistema: false,
+			},
+			Push: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: true, Tarefas: true, Estoque: true, Sistema: true,
+			},
+		},
+		IdiomaInterface: "pt-BR",
+		UnidadeMedida:   "metric",
+		TimezoneUsuario: "America/Sao_Paulo",
+	}
+}
+
+// updateConfigFields atualiza campos da configuração
+func updateConfigFields(config *models.ConfiguracaoUsuario, req ConfigRequest) {
+	if req.PreferenciasNotif != nil {
+		config.PreferenciasNotif = *req.PreferenciasNotif
+	}
+	if req.IdiomaInterface != nil {
+		config.IdiomaInterface = *req.IdiomaInterface
+	}
+	if req.UnidadeMedida != nil {
+		config.UnidadeMedida = *req.UnidadeMedida
+	}
+	if req.TimezoneUsuario != nil {
+		config.TimezoneUsuario = *req.TimezoneUsuario
+	}
 }
 
 // GetConfiguracoes busca as configurações do usuário
@@ -35,17 +70,14 @@ func GetConfiguracoes(c *gin.Context) {
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			// Criar configurações padrão
-			config = getDefaultConfig(userID)
-			if err := database.GetDB().Create(&config).Error; err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error": "Erro ao criar configurações padrão",
-				})
+			defaultCfg := getDefaultConfig(userID)
+			if errCreate := database.GetDB().Create(&defaultCfg).Error; errCreate != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar configurações padrão"})
 				return
 			}
+			config = defaultCfg // Usa a configuração padrão recém-criada
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Erro ao buscar configurações",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar configurações"})
 			return
 		}
 	}
@@ -60,15 +92,17 @@ func UpdateConfiguracoes(c *gin.Context) {
 	var config models.ConfiguracaoUsuario
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, gin.H{
-				"error": "Configurações não encontradas",
-			})
+			// Se não existir, cria uma configuração padrão primeiro
+			defaultCfg := getDefaultConfig(userID)
+			if errCreate := database.GetDB().Create(&defaultCfg).Error; errCreate != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao inicializar configurações do usuário"})
+				return
+			}
+			config = defaultCfg
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Erro ao buscar configurações",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar configurações"})
+			return
 		}
-		return
 	}
 
 	var req ConfigRequest
@@ -82,6 +116,7 @@ func UpdateConfiguracoes(c *gin.Context) {
 
 	// Atualizar campos fornecidos
 	updateConfigFields(&config, req)
+	config.UpdatedAt = time.Now()
 
 	if err := database.GetDB().Save(&config).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -114,24 +149,32 @@ func ResetConfiguracoes(c *gin.Context) {
 
 	var config models.ConfiguracaoUsuario
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			// Se não existir, cria uma configuração padrão e a retorna
+			defaultCfg := getDefaultConfig(userID)
+			if errCreate := database.GetDB().Create(&defaultCfg).Error; errCreate != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao resetar e criar configurações padrão"})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"message": "Configurações resetadas para o padrão (criada nova).",
+				"config":  defaultCfg,
+			})
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Configurações não encontradas",
+			"error": "Configurações não encontradas para resetar",
 		})
 		return
 	}
 
 	// Resetar para valores padrão
-	defaultConfig := getDefaultConfig(userID)
-	config.NotificacaoEmail = defaultConfig.NotificacaoEmail
-	config.NotificacaoSMS = defaultConfig.NotificacaoSMS
-	config.NotificacaoPush = defaultConfig.NotificacaoPush
-	config.AlertasClima = defaultConfig.AlertasClima
-	config.AlertasEstoque = defaultConfig.AlertasEstoque
-	config.AlertasTarefas = defaultConfig.AlertasTarefas
-	config.RelatoriosEmail = defaultConfig.RelatoriosEmail
+	defaultConfig := getDefaultConfig(userID) // Pega os valores padrão
+	config.PreferenciasNotif = defaultConfig.PreferenciasNotif
 	config.IdiomaInterface = defaultConfig.IdiomaInterface
 	config.UnidadeMedida = defaultConfig.UnidadeMedida
 	config.TimezoneUsuario = defaultConfig.TimezoneUsuario
+	config.UpdatedAt = time.Now() // Atualiza o timestamp
 
 	if err := database.GetDB().Save(&config).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -206,10 +249,7 @@ func ImportarDados(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&importData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Dados de importação inválidos",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de importação inválidos", "details": err.Error()})
 		return
 	}
 
@@ -225,31 +265,27 @@ func ImportarDados(c *gin.Context) {
 	var config models.ConfiguracaoUsuario
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			config = models.ConfiguracaoUsuario{
-				BaseModel: models.BaseModel{ID: uuid.New()},
-				UserID:    uuid.MustParse(userID),
-			}
+			config = getDefaultConfig(userID) // Cria uma nova se não existir
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar configurações existentes"})
+			return
 		}
 	}
 
 	// Atualizar com dados importados
-	config.NotificacaoEmail = importData.Configuracoes.NotificacaoEmail
-	config.NotificacaoSMS = importData.Configuracoes.NotificacaoSMS
-	config.NotificacaoPush = importData.Configuracoes.NotificacaoPush
-	config.AlertasClima = importData.Configuracoes.AlertasClima
-	config.AlertasEstoque = importData.Configuracoes.AlertasEstoque
-	config.AlertasTarefas = importData.Configuracoes.AlertasTarefas
-	config.RelatoriosEmail = importData.Configuracoes.RelatoriosEmail
+	config.PreferenciasNotif = importData.Configuracoes.PreferenciasNotif
 	config.IdiomaInterface = importData.Configuracoes.IdiomaInterface
 	config.UnidadeMedida = importData.Configuracoes.UnidadeMedida
 	config.TimezoneUsuario = importData.Configuracoes.TimezoneUsuario
+	config.UpdatedAt = time.Now()
 
 	if err := database.GetDB().Save(&config).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Erro ao importar configurações",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao importar configurações"})
 		return
 	}
+
+	// TODO: Implementar importação de Talhoes, Estoque, Tarefas com devida validação e tratamento de conflitos.
+	// Por ora, apenas logamos a intenção.
 
 	// Log activity
 	userUUID, _ := uuid.Parse(userID)
@@ -258,19 +294,19 @@ func ImportarDados(c *gin.Context) {
 		"IMPORT",
 		"dados",
 		nil,
-		fmt.Sprintf("Dados importados: %d talhões, %d itens estoque, %d tarefas",
+		fmt.Sprintf("Dados importados: %d talhões, %d itens estoque, %d tarefas. Configurações atualizadas.",
 			len(importData.Talhoes), len(importData.Estoque), len(importData.Tarefas)),
 		c.ClientIP(),
 		c.GetHeader("User-Agent"),
 	)
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Dados importados com sucesso",
+		"message": "Configurações importadas com sucesso. Outros dados requerem processamento adicional.",
 		"stats": gin.H{
-			"configuracoes": 1,
-			"talhoes":       len(importData.Talhoes),
-			"estoque":       len(importData.Estoque),
-			"tarefas":       len(importData.Tarefas),
+			"configuracoes_atualizadas": 1,
+			"talhoes_para_importar":     len(importData.Talhoes),
+			"estoque_para_importar":     len(importData.Estoque),
+			"tarefas_para_importar":     len(importData.Tarefas),
 		},
 	})
 }
@@ -282,27 +318,19 @@ func GetPreferencesNotificacao(c *gin.Context) {
 	var config models.ConfiguracaoUsuario
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			config = getDefaultConfig(userID)
-			database.GetDB().Create(&config)
+			defaultCfg := getDefaultConfig(userID)
+			if errCreate := database.GetDB().Create(&defaultCfg).Error; errCreate != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao inicializar configurações do usuário"})
+				return
+			}
+			config = defaultCfg
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Erro ao buscar preferências",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar configurações"})
 			return
 		}
 	}
 
-	preferences := gin.H{
-		"notificacao_email": config.NotificacaoEmail,
-		"notificacao_sms":   config.NotificacaoSMS,
-		"notificacao_push":  config.NotificacaoPush,
-		"alertas_clima":     config.AlertasClima,
-		"alertas_estoque":   config.AlertasEstoque,
-		"alertas_tarefas":   config.AlertasTarefas,
-		"relatorios_email":  config.RelatoriosEmail,
-	}
-
-	c.JSON(http.StatusOK, preferences)
+	c.JSON(http.StatusOK, config.PreferenciasNotif)
 }
 
 // UpdatePreferencesNotificacao atualiza preferências de notificação
@@ -311,128 +339,47 @@ func UpdatePreferencesNotificacao(c *gin.Context) {
 
 	var config models.ConfiguracaoUsuario
 	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Configurações não encontradas",
-		})
-		return
+		if err == gorm.ErrRecordNotFound {
+			defaultCfg := getDefaultConfig(userID)
+			if errCreate := database.GetDB().Create(&defaultCfg).Error; errCreate != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao inicializar configurações do usuário"})
+				return
+			}
+			config = defaultCfg
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar configurações"})
+			return
+		}
 	}
 
-	var req struct {
-		NotificacaoEmail *bool `json:"notificacao_email"`
-		NotificacaoSMS   *bool `json:"notificacao_sms"`
-		NotificacaoPush  *bool `json:"notificacao_push"`
-		AlertasClima     *bool `json:"alertas_clima"`
-		AlertasEstoque   *bool `json:"alertas_estoque"`
-		AlertasTarefas   *bool `json:"alertas_tarefas"`
-		RelatoriosEmail  *bool `json:"relatorios_email"`
-	}
-
+	var req models.PreferenciasNotificacao // Espera o objeto completo de preferências
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Dados de entrada inválidos",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de entrada inválidos", "details": err.Error()})
 		return
 	}
 
-	// Atualizar preferências
-	if req.NotificacaoEmail != nil {
-		config.NotificacaoEmail = *req.NotificacaoEmail
-	}
-	if req.NotificacaoSMS != nil {
-		config.NotificacaoSMS = *req.NotificacaoSMS
-	}
-	if req.NotificacaoPush != nil {
-		config.NotificacaoPush = *req.NotificacaoPush
-	}
-	if req.AlertasClima != nil {
-		config.AlertasClima = *req.AlertasClima
-	}
-	if req.AlertasEstoque != nil {
-		config.AlertasEstoque = *req.AlertasEstoque
-	}
-	if req.AlertasTarefas != nil {
-		config.AlertasTarefas = *req.AlertasTarefas
-	}
-	if req.RelatoriosEmail != nil {
-		config.RelatoriosEmail = *req.RelatoriosEmail
-	}
+	config.PreferenciasNotif = req
+	config.UpdatedAt = time.Now()
 
 	if err := database.GetDB().Save(&config).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Erro ao atualizar preferências",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar preferências de notificação"})
 		return
 	}
 
-	preferences := gin.H{
-		"notificacao_email": config.NotificacaoEmail,
-		"notificacao_sms":   config.NotificacaoSMS,
-		"notificacao_push":  config.NotificacaoPush,
-		"alertas_clima":     config.AlertasClima,
-		"alertas_estoque":   config.AlertasEstoque,
-		"alertas_tarefas":   config.AlertasTarefas,
-		"relatorios_email":  config.RelatoriosEmail,
-	}
+	// Log activity
+	userUUID, _ := uuid.Parse(userID)
+	database.LogActivity(
+		userUUID,
+		"UPDATE",
+		"configuracao_notificacao",
+		&config.ID,
+		"Preferências de notificação atualizadas",
+		c.ClientIP(),
+		c.GetHeader("User-Agent"),
+	)
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":     "Preferências atualizadas com sucesso",
-		"preferences": preferences,
+		"message":     "Preferências de notificação atualizadas com sucesso",
+		"preferences": config.PreferenciasNotif,
 	})
-}
-
-// Helper functions
-
-// getDefaultConfig retorna configurações padrão
-func getDefaultConfig(userID string) models.ConfiguracaoUsuario {
-	return models.ConfiguracaoUsuario{
-		BaseModel: models.BaseModel{
-			ID: uuid.New(),
-		},
-		UserID:           uuid.MustParse(userID),
-		NotificacaoEmail: true,
-		NotificacaoSMS:   false,
-		NotificacaoPush:  true,
-		AlertasClima:     true,
-		AlertasEstoque:   true,
-		AlertasTarefas:   true,
-		RelatoriosEmail:  true,
-		IdiomaInterface:  "pt-BR",
-		UnidadeMedida:    "metric",
-		TimezoneUsuario:  "America/Sao_Paulo",
-	}
-}
-
-// updateConfigFields atualiza campos da configuração
-func updateConfigFields(config *models.ConfiguracaoUsuario, req ConfigRequest) {
-	if req.NotificacaoEmail != nil {
-		config.NotificacaoEmail = *req.NotificacaoEmail
-	}
-	if req.NotificacaoSMS != nil {
-		config.NotificacaoSMS = *req.NotificacaoSMS
-	}
-	if req.NotificacaoPush != nil {
-		config.NotificacaoPush = *req.NotificacaoPush
-	}
-	if req.AlertasClima != nil {
-		config.AlertasClima = *req.AlertasClima
-	}
-	if req.AlertasEstoque != nil {
-		config.AlertasEstoque = *req.AlertasEstoque
-	}
-	if req.AlertasTarefas != nil {
-		config.AlertasTarefas = *req.AlertasTarefas
-	}
-	if req.RelatoriosEmail != nil {
-		config.RelatoriosEmail = *req.RelatoriosEmail
-	}
-	if req.IdiomaInterface != nil {
-		config.IdiomaInterface = *req.IdiomaInterface
-	}
-	if req.UnidadeMedida != nil {
-		config.UnidadeMedida = *req.UnidadeMedida
-	}
-	if req.TimezoneUsuario != nil {
-		config.TimezoneUsuario = *req.TimezoneUsuario
-	}
 }

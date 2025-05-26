@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"agronexus-backend/database"
@@ -13,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type LoginRequest struct {
@@ -69,10 +72,7 @@ type TokenRefreshRequest struct {
 func Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request data",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de entrada inválidos", "details": err.Error()})
 		return
 	}
 
@@ -82,9 +82,7 @@ func Login(c *gin.Context) {
 	// Check for brute force attempts (simple rate limiting by IP)
 	clientIP := c.ClientIP()
 	if !checkRateLimit(clientIP) {
-		c.JSON(http.StatusTooManyRequests, gin.H{
-			"error": "Too many login attempts. Please try again later.",
-		})
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Muitas tentativas de login. Tente novamente mais tarde."})
 		return
 	}
 
@@ -93,18 +91,13 @@ func Login(c *gin.Context) {
 	result := database.GetDB().Where("email = ? AND is_active = true", req.Email).First(&user)
 	if result.Error != nil {
 		recordFailedAttempt(clientIP)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Invalid email or password",
-		})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Email ou senha inválidos"})
 		return
 	}
 
 	// Check if user is locked
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
-		c.JSON(http.StatusLocked, gin.H{
-			"error":        "Account is temporarily locked",
-			"locked_until": user.LockedUntil,
-		})
+		c.JSON(http.StatusForbidden, gin.H{"error": "Conta bloqueada temporariamente. Tente novamente mais tarde."})
 		return
 	}
 
@@ -112,24 +105,22 @@ func Login(c *gin.Context) {
 	if !utils.CheckPassword(req.Password, user.Password) {
 		// Increment failed attempts
 		user.FailedAttempts++
-		if user.FailedAttempts >= 5 {
-			lockUntil := time.Now().Add(15 * time.Minute)
-			user.LockedUntil = &lockUntil
-		}
 		now := time.Now()
 		user.LastFailedLogin = &now
+		if user.FailedAttempts >= 5 { // Lock after 5 failed attempts
+			lockedUntil := now.Add(15 * time.Minute)
+			user.LockedUntil = &lockedUntil
+		}
 		database.GetDB().Save(&user)
-
 		recordFailedAttempt(clientIP)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Invalid email or password",
-		})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Email ou senha inválidos"})
 		return
 	}
 
 	// Reset failed attempts on successful login
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
+	user.LastFailedLogin = nil
 
 	// Update last login
 	now := time.Now()
@@ -140,26 +131,20 @@ func Login(c *gin.Context) {
 	// Generate tokens
 	token, err := utils.GenerateJWT(user.ID.String(), user.Email, user.Plan)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate authentication token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de acesso"})
 		return
 	}
 
 	refreshToken, err := utils.GenerateRefreshToken(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate refresh token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de atualização"})
 		return
 	}
 
 	// Save refresh token to database
 	err = saveRefreshToken(user.ID, refreshToken)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to save refresh token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao salvar token de atualização"})
 		return
 	}
 
@@ -167,6 +152,7 @@ func Login(c *gin.Context) {
 	user.Password = ""
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
+	user.LastFailedLogin = nil
 
 	c.JSON(http.StatusOK, AuthResponse{
 		Token:        token,
@@ -180,10 +166,7 @@ func Login(c *gin.Context) {
 func Register(c *gin.Context) {
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request data",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de entrada inválidos", "details": err.Error()})
 		return
 	}
 
@@ -192,10 +175,8 @@ func Register(c *gin.Context) {
 	req.Name = strings.TrimSpace(req.Name)
 
 	// Additional password validation
-	if !isValidPassword(req.Password) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Password must contain at least 8 characters with uppercase, lowercase, number and special character",
-		})
+	if err := utils.ValidatePasswordStrength(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Senha inválida", "details": err.Error()})
 		return
 	}
 
@@ -203,116 +184,102 @@ func Register(c *gin.Context) {
 	var existingUser models.User
 	result := database.GetDB().Where("email = ?", req.Email).First(&existingUser)
 	if result.Error == nil {
-		c.JSON(http.StatusConflict, gin.H{
-			"error": "An account with this email already exists",
-		})
+		c.JSON(http.StatusConflict, gin.H{"error": "Usuário com este email já existe"})
 		return
 	}
 
 	// Validate phone number format if provided
 	if req.Phone != "" && !isValidPhoneNumber(req.Phone) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid phone number format",
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Número de telefone inválido"})
 		return
 	}
 
 	// Hash password with higher cost for production
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to secure password",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao processar senha"})
 		return
 	}
 
 	// Start database transaction
 	tx := database.GetDB().Begin()
 	if tx.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to start registration process",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao iniciar transação"})
 		return
 	}
 
 	// Create new user
 	user := models.User{
+		BaseModel: models.BaseModel{
+			ID: uuid.New(),
+		},
 		Name:            req.Name,
 		Email:           req.Email,
 		Password:        string(hashedPassword),
 		Phone:           req.Phone,
-		Plan:            "Gratuito",
+		Plan:            "Gratuito", // Default plan
 		FarmName:        req.FarmName,
 		FarmAddress:     req.FarmAddress,
 		FarmArea:        decimal.NewFromFloat(req.FarmArea),
 		FarmCoordinates: req.FarmCoordinates,
-		IsActive:        true,
+		IsActive:        true, // Activate user by default, consider email verification flow
 	}
 
 	if err := tx.Create(&user).Error; err != nil {
 		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to create user account",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar usuário", "details": err.Error()})
 		return
 	}
 
 	// Create default user configuration
 	config := models.ConfiguracaoUsuario{
-		UserID:            user.ID,
-		NotificacaoEmail:  true,
-		NotificacaoPush:   true,
-		IdiomaInterface:   "pt-BR",
-		UnidadeTemp:       "celsius",
-		TimezoneUsuario:   "America/Sao_Paulo",
-		MoedaPadrao:       "BRL",
-		TemaInterface:     "light",
-		AlertasClima:      true,
-		AlertasEstoque:    true,
-		AlertasTarefas:    true,
-		AlertasManutencao: true,
-		RelatoriosEmail:   true,
+		BaseModel: models.BaseModel{ID: uuid.New()},
+		UserID:    user.ID,
+		PreferenciasNotif: models.PreferenciasNotificacao{
+			Email: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: true, Tarefas: false, Estoque: true, Sistema: true,
+			},
+			SMS: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: false, Tarefas: false, Estoque: false, Sistema: false,
+			},
+			Push: models.PreferenciasCanalNotificacao{
+				AlertasClima: true, Relatorios: true, Tarefas: true, Estoque: true, Sistema: true,
+			},
+		},
+		IdiomaInterface: "pt-BR",
+		UnidadeMedida:   "metric",
+		TimezoneUsuario: "America/Sao_Paulo",
 	}
 
 	if err := tx.Create(&config).Error; err != nil {
 		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to create user configuration",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar configuração do usuário", "details": err.Error()})
 		return
 	}
 
 	// Commit transaction
 	if err := tx.Commit().Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to complete registration",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao finalizar registro"})
 		return
 	}
 
 	// Generate tokens
 	token, err := utils.GenerateJWT(user.ID.String(), user.Email, user.Plan)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate authentication token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de acesso"})
 		return
 	}
 
 	refreshToken, err := utils.GenerateRefreshToken(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate refresh token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de atualização"})
 		return
 	}
 
 	// Save refresh token
 	err = saveRefreshToken(user.ID, refreshToken)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to save refresh token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao salvar token de atualização"})
 		return
 	}
 
@@ -335,11 +302,15 @@ func GetProfile(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	var user models.User
-	result := database.GetDB().Preload("Configuracao").Where("id = ?", userID).First(&user)
+	// O Preload("Configuracao") não funcionará como esperado sem uma relação explícita em models.User.
+	// A configuração será buscada separadamente se necessário ou retornada por /config.
+	result := database.GetDB().Where("id = ?", userID).First(&user)
 	if result.Error != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "User profile not found",
-		})
+		if result.Error == gorm.ErrRecordNotFound {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Usuário não encontrado"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar perfil"})
+		}
 		return
 	}
 
@@ -347,13 +318,22 @@ func GetProfile(c *gin.Context) {
 	user.Password = ""
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
+	user.LastFailedLogin = nil
 
 	// Get additional statistics
 	stats := getUserStats(userID)
 
+	// Get user configuration
+	var config models.ConfiguracaoUsuario
+	if err := database.GetDB().Where("user_id = ?", userID).First(&config).Error; err != nil {
+		// Se não encontrar, pode retornar o usuário sem config ou com config vazia/padrão
+		// Aqui, optamos por não incluir se houver erro, mas o ideal seria garantir que sempre exista.
+	}
+
 	response := gin.H{
-		"user":  user,
-		"stats": stats,
+		"user":         user,
+		"stats":        stats,
+		"configuracao": config, // Incluindo a configuração do usuário
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -366,26 +346,19 @@ func UpdateProfile(c *gin.Context) {
 	var user models.User
 	result := database.GetDB().Where("id = ?", userID).First(&user)
 	if result.Error != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "User not found",
-		})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Usuário não encontrado"})
 		return
 	}
 
 	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request data",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de entrada inválidos", "details": err.Error()})
 		return
 	}
 
 	// Validate phone number if provided
 	if req.Phone != "" && !isValidPhoneNumber(req.Phone) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid phone number format",
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Número de telefone inválido"})
 		return
 	}
 
@@ -403,28 +376,28 @@ func UpdateProfile(c *gin.Context) {
 	if req.FarmAddress != "" {
 		updates["farm_address"] = req.FarmAddress
 	}
-	if req.FarmArea > 0 {
-		updates["farm_area"] = req.FarmArea
+	if req.FarmArea > 0 { // Permitir 0 se for para limpar o campo, mas a struct model tem min=0
+		updates["farm_area"] = decimal.NewFromFloat(req.FarmArea)
 	}
 	if req.FarmCoordinates != "" {
 		updates["farm_coordinates"] = req.FarmCoordinates
 	}
-	updates["updated_at"] = time.Now()
 
-	result = database.GetDB().Model(&user).Updates(updates)
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to update profile",
-		})
-		return
+	if len(updates) > 0 {
+		updates["updated_at"] = time.Now()
+		result = database.GetDB().Model(&user).Updates(updates)
+		if result.Error != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar perfil"})
+			return
+		}
 	}
 
 	// Fetch updated user
 	database.GetDB().Where("id = ?", userID).First(&user)
-	user.Password = ""
+	user.Password = "" // Ensure password is not returned
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Profile updated successfully",
+		"message": "Perfil atualizado com sucesso",
 		"user":    user,
 	})
 }
@@ -435,51 +408,39 @@ func ChangePassword(c *gin.Context) {
 
 	var req ChangePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request data",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dados de entrada inválidos", "details": err.Error()})
 		return
 	}
 
 	var user models.User
-	if err := database.GetDB().Where("id = ?", userID).First(&user).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "User not found",
-		})
+	result := database.GetDB().Where("id = ?", userID).First(&user)
+	if result.Error != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Usuário não encontrado"})
 		return
 	}
 
 	// Verify current password
 	if !utils.CheckPassword(req.CurrentPassword, user.Password) {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Current password is incorrect",
-		})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Senha atual incorreta"})
 		return
 	}
 
 	// Validate new password strength
-	if !isValidPassword(req.NewPassword) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "New password must contain at least 8 characters with uppercase, lowercase, number and special character",
-		})
+	if err := utils.ValidatePasswordStrength(req.NewPassword); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Nova senha inválida", "details": err.Error()})
 		return
 	}
 
 	// Check if new password is different from current
 	if utils.CheckPassword(req.NewPassword, user.Password) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "New password must be different from current password",
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Nova senha deve ser diferente da senha atual"})
 		return
 	}
 
 	// Hash new password
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), 12)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to secure new password",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao processar nova senha"})
 		return
 	}
 
@@ -490,9 +451,7 @@ func ChangePassword(c *gin.Context) {
 	}
 
 	if err := database.GetDB().Model(&user).Updates(updates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to update password",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao alterar senha"})
 		return
 	}
 
@@ -500,7 +459,7 @@ func ChangePassword(c *gin.Context) {
 	invalidateAllRefreshTokens(user.ID)
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Password changed successfully. Please login again.",
+		"message": "Senha alterada com sucesso. Por favor, faça login novamente.",
 	})
 }
 
@@ -508,60 +467,56 @@ func ChangePassword(c *gin.Context) {
 func RefreshToken(c *gin.Context) {
 	var req TokenRefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request data",
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Refresh token é obrigatório", "details": err.Error()})
 		return
 	}
 
 	// Validate refresh token
-	userID, err := utils.ValidateRefreshToken(req.RefreshToken)
+	userIDStr, err := utils.ValidateRefreshToken(req.RefreshToken)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Invalid refresh token",
-		})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Refresh token inválido ou expirado", "details": err.Error()})
 		return
 	}
 
-	// Check if token exists in database
+	userIDUUID, err := uuid.Parse(userIDStr)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "ID de usuário inválido no token"})
+		return
+	}
+
+	// Check if token exists in database and is not revoked
 	if !refreshTokenExists(req.RefreshToken) {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Refresh token not found or expired",
-		})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Refresh token não encontrado ou revogado"})
 		return
 	}
 
 	// Get user
 	var user models.User
-	if err := database.GetDB().Where("id = ? AND is_active = true", userID).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "User not found or inactive",
-		})
+	if err := database.GetDB().Where("id = ?", userIDUUID).First(&user).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Usuário associado ao token não encontrado"})
 		return
 	}
 
 	// Generate new tokens
 	newToken, err := utils.GenerateJWT(user.ID.String(), user.Email, user.Plan)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate new token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar novo token de acesso"})
 		return
 	}
 
 	newRefreshToken, err := utils.GenerateRefreshToken(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to generate new refresh token",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar novo refresh token"})
 		return
 	}
 
-	// Replace old refresh token with new one
-	replaceRefreshToken(req.RefreshToken, newRefreshToken, user.ID)
+	// Replace old refresh token with new one in DB
+	if err := replaceRefreshToken(req.RefreshToken, newRefreshToken, user.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar refresh token no banco de dados"})
+		return
+	}
 
-	user.Password = ""
-
+	user.Password = "" // Ensure password is not returned
 	c.JSON(http.StatusOK, AuthResponse{
 		Token:        newToken,
 		RefreshToken: newRefreshToken,
@@ -570,154 +525,151 @@ func RefreshToken(c *gin.Context) {
 	})
 }
 
-// Logout invalidates the current session
+// Logout invalidates the current session's refresh token
 func Logout(c *gin.Context) {
-	refreshToken := c.GetHeader("X-Refresh-Token")
-	if refreshToken != "" {
-		deleteRefreshToken(refreshToken)
+	var req TokenRefreshRequest // Expect refresh token in body to invalidate it
+	if err := c.ShouldBindJSON(&req); err != nil {
+		// If no refresh token provided, we can't invalidate it specifically.
+		// Client should discard tokens.
+		c.JSON(http.StatusOK, gin.H{"message": "Logout realizado. Tokens do lado do cliente devem ser descartados."})
+		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Logged out successfully",
-	})
+	if req.RefreshToken != "" {
+		if err := deleteRefreshToken(req.RefreshToken); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao invalidar token de atualização"})
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Logout realizado com sucesso"})
 }
 
 // Helper functions
 
-// checkRateLimit implements simple rate limiting by IP
-func checkRateLimit(_ string) bool {
-	// TODO: Implement proper rate limiting using Redis or similar
-	// For now, return true (no rate limiting)
-	return true
+// Rate limiting map for tracking failed attempts by IP
+var rateLimitMap = make(map[string][]time.Time)
+var rateLimitMutex = &sync.Mutex{} // Mutex for concurrent access to rateLimitMap
+
+// checkRateLimit checks if IP has exceeded rate limit
+func checkRateLimit(ip string) bool {
+	rateLimitMutex.Lock()
+	defer rateLimitMutex.Unlock()
+
+	attempts, exists := rateLimitMap[ip]
+	if !exists {
+		rateLimitMap[ip] = []time.Time{}
+		return true
+	}
+
+	// Remove attempts older than 15 minutes
+	var recentAttempts []time.Time
+	fifteenMinutesAgo := time.Now().Add(-15 * time.Minute)
+	for _, t := range attempts {
+		if t.After(fifteenMinutesAgo) {
+			recentAttempts = append(recentAttempts, t)
+		}
+	}
+	rateLimitMap[ip] = recentAttempts
+
+	// Allow max 10 attempts per 15 minutes
+	return len(recentAttempts) < 10
 }
 
-// recordFailedAttempt records failed login attempt
+// recordFailedAttempt records a failed login attempt for rate limiting
 func recordFailedAttempt(ip string) {
-	// TODO: Implement failed attempt logging
+	rateLimitMutex.Lock()
+	defer rateLimitMutex.Unlock()
+	rateLimitMap[ip] = append(rateLimitMap[ip], time.Now())
 }
 
-// isValidPassword validates password strength
-func isValidPassword(password string) bool {
-	if len(password) < 8 {
-		return false
-	}
-
-	hasUpper := false
-	hasLower := false
-	hasNumber := false
-	hasSpecial := false
-
-	for _, char := range password {
-		switch {
-		case 'A' <= char && char <= 'Z':
-			hasUpper = true
-		case 'a' <= char && char <= 'z':
-			hasLower = true
-		case '0' <= char && char <= '9':
-			hasNumber = true
-		default:
-			hasSpecial = true
-		}
-	}
-
-	return hasUpper && hasLower && hasNumber && hasSpecial
-}
-
-// isValidPhoneNumber validates phone number format
+// isValidPhoneNumber validates Brazilian phone number format
 func isValidPhoneNumber(phone string) bool {
-	// Simple validation for Brazilian phone numbers
-	cleaned := strings.ReplaceAll(phone, " ", "")
-	cleaned = strings.ReplaceAll(cleaned, "-", "")
-	cleaned = strings.ReplaceAll(cleaned, "(", "")
-	cleaned = strings.ReplaceAll(cleaned, ")", "")
-	cleaned = strings.ReplaceAll(cleaned, "+", "")
+	// Remove all non-digit characters
+	re := regexp.MustCompile(`\D`)
+	cleanedPhone := re.ReplaceAllString(phone, "")
 
-	if len(cleaned) < 10 || len(cleaned) > 15 {
-		return false
-	}
-
-	// Check if all characters are digits
-	for _, char := range cleaned {
-		if char < '0' || char > '9' {
-			return false
-		}
-	}
-
-	return true
+	// Valid formats: 10 digits (landline) or 11 digits (mobile)
+	// (XX) XXXX-XXXX or (XX) 9XXXX-XXXX
+	match, _ := regexp.MatchString(`^(\d{2})(\d{4,5})(\d{4})$`, cleanedPhone)
+	return match && (len(cleanedPhone) == 10 || len(cleanedPhone) == 11)
 }
 
 // saveRefreshToken saves refresh token to database
 func saveRefreshToken(userID uuid.UUID, token string) error {
-	query := `
-        INSERT INTO refresh_tokens (user_id, token, expires_at, created_at) 
-        VALUES ($1, $2, $3, $4)
-    `
-	expiresAt := time.Now().Add(7 * 24 * time.Hour) // 7 days
+	// Invalidate (delete) existing refresh tokens for this user to enforce single session or manage multiple
+	// For simplicity, let's allow multiple refresh tokens but with expiry.
+	// A more robust solution might limit active refresh tokens per user.
 
-	return database.GetDB().Exec(query, userID, token, expiresAt, time.Now()).Error
+	refreshTokenEntry := models.RefreshToken{
+		UserID:    userID,
+		Token:     token,
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days expiry
+	}
+	return database.GetDB().Create(&refreshTokenEntry).Error
 }
 
 // refreshTokenExists checks if refresh token exists and is valid
 func refreshTokenExists(token string) bool {
-	var count int64
-	database.GetDB().Raw(`
-        SELECT COUNT(*) FROM refresh_tokens 
-        WHERE token = $1 AND expires_at > $2
-    `, token, time.Now()).Scan(&count)
-
-	return count > 0
+	var rt models.RefreshToken
+	err := database.GetDB().Where("token = ? AND expires_at > ?", token, time.Now()).First(&rt).Error
+	return err == nil
 }
 
 // replaceRefreshToken replaces old refresh token with new one
-func replaceRefreshToken(oldToken, newToken string, userID uuid.UUID) {
+func replaceRefreshToken(oldToken, newToken string, userID uuid.UUID) error {
 	tx := database.GetDB().Begin()
 
 	// Delete old token
-	tx.Exec("DELETE FROM refresh_tokens WHERE token = $1", oldToken)
+	if err := tx.Where("token = ?", oldToken).Delete(&models.RefreshToken{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 
 	// Insert new token
-	expiresAt := time.Now().Add(7 * 24 * time.Hour)
-	tx.Exec(`
-        INSERT INTO refresh_tokens (user_id, token, expires_at, created_at) 
-        VALUES ($1, $2, $3, $4)
-    `, userID, newToken, expiresAt, time.Now())
+	newRefreshTokenEntry := models.RefreshToken{
+		UserID:    userID,
+		Token:     newToken,
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+	}
+	if err := tx.Create(&newRefreshTokenEntry).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 
-	tx.Commit()
+	return tx.Commit().Error
 }
 
 // deleteRefreshToken deletes a refresh token
-func deleteRefreshToken(token string) {
-	database.GetDB().Exec("DELETE FROM refresh_tokens WHERE token = $1", token)
+func deleteRefreshToken(token string) error {
+	return database.GetDB().Where("token = ?", token).Delete(&models.RefreshToken{}).Error
 }
 
 // invalidateAllRefreshTokens invalidates all refresh tokens for a user
-func invalidateAllRefreshTokens(userID uuid.UUID) {
-	database.GetDB().Exec("DELETE FROM refresh_tokens WHERE user_id = $1", userID)
+func invalidateAllRefreshTokens(userID uuid.UUID) error {
+	return database.GetDB().Where("user_id = ?", userID).Delete(&models.RefreshToken{}).Error
 }
 
 // getUserStats returns user statistics
 func getUserStats(userID string) map[string]interface{} {
-	stats := make(map[string]interface{})
+	db := database.GetDB()
+	var talhoesCount int64
+	db.Model(&models.Talhao{}).Where("user_id = ?", userID).Count(&talhoesCount)
 
-	// Count talhoes
-	var talhaoCount int64
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ?", userID).Count(&talhaoCount)
-	stats["talhoes_count"] = talhaoCount
+	var tarefasPendentesCount int64
+	db.Model(&models.Tarefa{}).Where("user_id = ? AND status IN (?, ?)", userID, "Pendente", "Em Andamento").Count(&tarefasPendentesCount)
 
-	// Count tarefas
-	var tarefaCount int64
-	database.GetDB().Model(&models.Tarefa{}).Joins("JOIN talhoes ON tarefas.talhao_id = talhoes.id").Where("talhoes.user_id = ?", userID).Count(&tarefaCount)
-	stats["tarefas_count"] = tarefaCount
+	var alertasAtivosCount int64
+	db.Model(&models.AlertaClimatico{}).Where("user_id = ? AND ativo = ?", userID, true).Count(&alertasAtivosCount)
+	// Considerar outros tipos de alertas (Estoque, Tarefas) se implementado em NotificacaoService
 
-	// Count active alerts
-	var alertCount int64
-	database.GetDB().Model(&models.AlertaClimatico{}).Where("user_id = ? AND ativo = true", userID).Count(&alertCount)
-	stats["alerts_count"] = alertCount
+	var farmAreaTotal decimal.Decimal
+	db.Model(&models.User{}).Where("id = ?", userID).Select("farm_area").Scan(&farmAreaTotal)
 
-	// Total farm area
-	var totalArea float64
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ?", userID).Select("COALESCE(SUM(area), 0)").Scan(&totalArea)
-	stats["total_area"] = totalArea
-
-	return stats
+	return map[string]interface{}{
+		"total_talhoes":      talhoesCount,
+		"tarefas_pendentes":  tarefasPendentesCount,
+		"alertas_ativos":     alertasAtivosCount,
+		"area_total_fazenda": farmAreaTotal,
+	}
 }
