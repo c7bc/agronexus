@@ -1,11 +1,12 @@
-import { apiClient } from '../api-client';
+import apiClient from '@/lib/api-client';
 import {
-  AuthResponse,
   LoginRequest,
   RegisterRequest,
+  AuthResponse,
   User,
   ConfiguracaoUsuario,
-} from '../types';
+} from '@/lib/types';
+import { withOfflineSupport, setOfflineData, getOfflineData } from '@/lib/electric';
 
 export interface ProfileResponse {
   user: User;
@@ -35,44 +36,56 @@ export interface ChangePasswordRequest {
 export class AuthService {
   // Login do usuário
   static async login(credentials: LoginRequest): Promise<AuthResponse> {
-    const response = await apiClient.post<AuthResponse>('/auth/login', credentials);
-    
-    // Armazenar token no cliente
-    apiClient.setToken(response.token);
-    
-    // Salvar dados completos no localStorage
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('agronexus_user', JSON.stringify({
-        ...response.user,
-        token: response.token,
-        refresh_token: response.refresh_token,
-        expires_in: response.expires_in,
-        loggedIn: true,
-      }));
-    }
-    
-    return response;
+    return withOfflineSupport(async () => {
+      const response = await apiClient.post<AuthResponse>('/auth/login', credentials);
+      
+      // Armazenar token no cliente
+      apiClient.setToken(response.token);
+      
+      // Salvar dados completos no localStorage
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('agronexus_user', JSON.stringify({
+          ...response.user,
+          token: response.token,
+          refresh_token: response.refresh_token,
+          expires_in: response.expires_in,
+          loggedIn: true,
+        }));
+      }
+      
+      // Salvar dados offline
+      setOfflineData('auth_token', response.token);
+      setOfflineData('user_profile', response.user);
+      
+      return response;
+    });
   }
 
   // Registro de novo usuário
   static async register(userData: RegisterRequest): Promise<AuthResponse> {
-    const response = await apiClient.post<AuthResponse>('/auth/register', userData);
-    
-    // Armazenar token no cliente
-    apiClient.setToken(response.token);
-    
-    // Salvar dados completos no localStorage
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('agronexus_user', JSON.stringify({
-        ...response.user,
-        token: response.token,
-        refresh_token: response.refresh_token,
-        expires_in: response.expires_in,
-        loggedIn: true,
-      }));
-    }
-    
-    return response;
+    return withOfflineSupport(async () => {
+      const response = await apiClient.post<AuthResponse>('/auth/register', userData);
+      
+      // Armazenar token no cliente
+      apiClient.setToken(response.token);
+      
+      // Salvar dados completos no localStorage
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('agronexus_user', JSON.stringify({
+          ...response.user,
+          token: response.token,
+          refresh_token: response.refresh_token,
+          expires_in: response.expires_in,
+          loggedIn: true,
+        }));
+      }
+      
+      // Salvar dados offline
+      setOfflineData('auth_token', response.token);
+      setOfflineData('user_profile', response.user);
+      
+      return response;
+    });
   }
 
   // Logout
@@ -93,7 +106,29 @@ export class AuthService {
 
   // Obter perfil do usuário
   static async getProfile(): Promise<ProfileResponse> {
-    return apiClient.get<ProfileResponse>('/auth/profile');
+    return withOfflineSupport(
+      async () => {
+        const response = await apiClient.get<ProfileResponse>('/auth/profile');
+        
+        // Salvar dados offline
+        setOfflineData('user_profile', response.user);
+        setOfflineData('user_stats', response.stats);
+        setOfflineData('user_config', response.configuracao);
+        
+        return response;
+      },
+      // Fallback offline
+      {
+        user: getOfflineData('user_profile') || {} as User,
+        stats: getOfflineData('user_stats') || {
+          total_talhoes: 0,
+          area_total_cultivada: "0",
+          tarefas_pendentes: 0,
+          alertas_ativos: 0,
+        },
+        configuracao: getOfflineData('user_config') || {} as ConfiguracaoUsuario,
+      }
+    );
   }
 
   // Atualizar perfil do usuário
@@ -164,7 +199,7 @@ export class AuthService {
     try {
       const userData = JSON.parse(storedData);
       return userData.loggedIn && userData.token;
-    } catch (error) {
+    } catch {
       localStorage.removeItem('agronexus_user');
       return false;
     }
@@ -182,7 +217,7 @@ export class AuthService {
       if (userData.loggedIn) {
         return userData as User;
       }
-    } catch (error) {
+    } catch {
       localStorage.removeItem('agronexus_user');
     }
     

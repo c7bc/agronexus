@@ -5,18 +5,23 @@ import EstoqueService, { EstoqueFilters, UpdateItemEstoqueRequest } from './serv
 import TarefaService, { TarefaFilters, UpdateTarefaRequest } from './services/tarefa.service';
 import { ClimaService, IrrigacaoService } from './services/clima.service';
 import AuthService from './services/auth.service';
+import { withOfflineSupport, useOnlineStatus as useElectricOnlineStatus, getOfflineData, setOfflineData } from './electric';
 
 // Hook para verificar conectividade
 export const useOnlineStatus = () => {
+  const electricOnlineStatus = useElectricOnlineStatus();
   const { isOnline } = useAppStore();
-  return isOnline;
+  return electricOnlineStatus && isOnline;
 };
 
 // Hooks de Autenticação
 export const useProfile = () => {
   return useQuery({
     queryKey: ['profile'],
-    queryFn: AuthService.getProfile,
+    queryFn: () => withOfflineSupport(
+      () => AuthService.getProfile(),
+      getOfflineData('profile')
+    ),
     staleTime: 5 * 60 * 1000, // 5 minutos
     retry: (failureCount, error: unknown) => {
       if ((error as { status?: number })?.status === 401) return false;
@@ -29,8 +34,12 @@ export const useUpdateProfile = () => {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: AuthService.updateProfile,
+    mutationFn: (data: Parameters<typeof AuthService.updateProfile>[0]) => 
+      withOfflineSupport(
+        () => AuthService.updateProfile(data)
+      ),
     onSuccess: (data) => {
+      setOfflineData('profile', data);
       queryClient.setQueryData(['profile'], data);
       queryClient.invalidateQueries({ queryKey: ['profile'] });
     },
