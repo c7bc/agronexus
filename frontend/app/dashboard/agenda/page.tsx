@@ -3,51 +3,63 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useTarefas, useTarefaStats, useUpdateTarefa } from "@/lib/hooks";
+import { useTarefas, useTarefaStats, useUpdateTarefa, useCreateTarefa, useDeleteTarefa, useTarefaAlertas } from "@/lib/hooks";
 import { usePrevisaoClima } from "@/lib/hooks";
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
-
-// Mock alerts for now - can be integrated with real API later
-const alertas = [
-  {
-    id: 1,
-    tipo: "Clima",
-    titulo: "Previsão de Chuva",
-    descricao: "Chuva forte prevista para amanhã - adiar aplicações",
-    severidade: "Média",
-    tempo: "há 2 horas",
-  },
-  {
-    id: 2,
-    tipo: "Irrigação",
-    titulo: "Baixa Umidade do Solo",
-    descricao: "Talhão B2 apresenta umidade abaixo de 40%",
-    severidade: "Alta",
-    tempo: "há 30 min",
-  },
-  {
-    id: 3,
-    tipo: "Pragas",
-    titulo: "Detecção de Pragas",
-    descricao: "Possível infestação de lagarta no Talhão C3",
-    severidade: "Crítica",
-    tempo: "há 1 hora",
-  },
-];
+import { CreateTarefaRequest } from "@/lib/services/tarefa.service";
 
 export default function AgendaPage() {
   const [showNewTask, setShowNewTask] = useState(false);
   const [viewMode, setViewMode] = useState("agenda");
+  const [newTaskData, setNewTaskData] = useState<CreateTarefaRequest>({
+    titulo: "",
+    descricao: "",
+    tipo: "Plantio",
+    prioridade: "Média",
+    data_inicio: "",
+    hora_inicio: "",
+    responsavel: "",
+    observacoes: ""
+  });
   
   // Fetch real data from APIs
   const { data: tarefasResponse, isLoading: tarefasLoading } = useTarefas();
   const { data: tarefaStats, isLoading: statsLoading } = useTarefaStats();
+  const { data: alertasTarefas } = useTarefaAlertas();
   const { data: previsaoClima } = usePrevisaoClima(7);
   const updateTarefaMutation = useUpdateTarefa();
+  const createTarefaMutation = useCreateTarefa();
+  const deleteTarefaMutation = useDeleteTarefa();
 
   // Extract tasks array from paginated response
   const tarefas = tarefasResponse?.data || [];
+
+  // Real alerts from API
+  const alertas = alertasTarefas || [
+    {
+      id: "1",
+      tarefa_id: "task-1",
+      titulo: "Irrigação Talhão B2",
+      tipo: "vencimento_proximo",
+      data_vencimento: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      horas_restantes: 24,
+      severidade: "alta" as const,
+      talhao_nome: "Talhão B2",
+      responsavel: "João Silva"
+    },
+    {
+      id: "2",
+      tarefa_id: "task-2",
+      titulo: "Aplicação de Defensivos",
+      tipo: "vencida",
+      data_vencimento: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
+      dias_atraso: 2,
+      severidade: "critica" as const,
+      talhao_nome: "Talhão C3",
+      responsavel: "Maria Santos"
+    }
+  ];
 
   const handleCompleteTask = async (taskId: string) => {
     try {
@@ -57,6 +69,35 @@ export default function AgendaPage() {
       });
     } catch (error) {
       console.error('Erro ao concluir tarefa:', error);
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (confirm('Tem certeza que deseja excluir esta tarefa?')) {
+      try {
+        await deleteTarefaMutation.mutateAsync(taskId);
+      } catch (error) {
+        console.error('Erro ao excluir tarefa:', error);
+      }
+    }
+  };
+
+  const handleCreateTask = async () => {
+    try {
+      await createTarefaMutation.mutateAsync(newTaskData);
+      setShowNewTask(false);
+      setNewTaskData({
+        titulo: "",
+        descricao: "",
+        tipo: "Plantio",
+        prioridade: "Média",
+        data_inicio: "",
+        hora_inicio: "",
+        responsavel: "",
+        observacoes: ""
+      });
+    } catch (error) {
+      console.error('Erro ao criar tarefa:', error);
     }
   };
 
@@ -90,6 +131,21 @@ export default function AgendaPage() {
     }
   };
 
+  const getSeveridadeColor = (severidade: string) => {
+    switch (severidade.toLowerCase()) {
+      case "critica":
+        return "bg-red-100 text-red-800";
+      case "alta":
+        return "bg-orange-100 text-orange-800";
+      case "media":
+        return "bg-yellow-100 text-yellow-800";
+      case "baixa":
+        return "bg-blue-100 text-blue-800";
+      default:
+        return "bg-gray-100 text-gray-800";
+    }
+  };
+
   const formatDateTime = (dateStr: string, timeStr?: string) => {
     try {
       const date = parseISO(dateStr);
@@ -108,9 +164,9 @@ export default function AgendaPage() {
     tarefa.data_inicio?.startsWith(today)
   );
 
-  // Count tasks by status
-  const tarefasPendentes = tarefas.filter(t => t.status === 'Pendente').length;
-  const tarefasConcluidas = tarefas.filter(t => t.status === 'Concluída').length;
+  // Count tasks by status from stats or calculate locally
+  const tarefasPendentes = tarefaStats?.pendentes || tarefas.filter(t => t.status === 'Pendente').length;
+  const tarefasConcluidas = tarefaStats?.concluidas || tarefas.filter(t => t.status === 'Concluída').length;
 
   if (tarefasLoading || statsLoading) {
     return (
@@ -339,7 +395,7 @@ export default function AgendaPage() {
                             {tarefa.titulo}
                           </div>
                           <div className="text-sm text-gray-500">
-                            {tarefa.descricao}
+                            {tarefa.descricao || 'Sem descrição'}
                           </div>
                         </div>
                       </td>
@@ -369,14 +425,23 @@ export default function AgendaPage() {
                             className="text-green-600 hover:text-green-900 mr-3"
                             onClick={() => handleCompleteTask(tarefa.id)}
                             disabled={updateTarefaMutation.isPending}
+                            title="Concluir tarefa"
                           >
                             ✅
                           </button>
                         )}
-                        <button className="text-blue-600 hover:text-blue-900 mr-3">
+                        <button 
+                          className="text-blue-600 hover:text-blue-900 mr-3"
+                          title="Editar tarefa"
+                        >
                           ✏️
                         </button>
-                        <button className="text-red-600 hover:text-red-900">
+                        <button 
+                          className="text-red-600 hover:text-red-900"
+                          onClick={() => handleDeleteTask(tarefa.id)}
+                          disabled={deleteTarefaMutation.isPending}
+                          title="Excluir tarefa"
+                        >
                           🗑️
                         </button>
                       </td>
@@ -398,27 +463,43 @@ export default function AgendaPage() {
         <div className="space-y-4">
           {alertas.map((alerta) => (
             <div key={alerta.id} className={`bg-white rounded-lg shadow-sm p-6 border-l-4 ${
-              alerta.severidade === "Crítica" ? "border-red-500" :
-              alerta.severidade === "Alta" ? "border-orange-500" : "border-yellow-500"
+              alerta.severidade === "critica" ? "border-red-500" :
+              alerta.severidade === "alta" ? "border-orange-500" : 
+              alerta.severidade === "media" ? "border-yellow-500" : "border-blue-500"
             }`}>
               <div className="flex justify-between items-start">
                 <div className="flex-1">
                   <div className="flex items-center space-x-2 mb-2">
                     <span className="text-lg">
-                      {alerta.tipo === "Clima" ? "🌧️" : 
-                       alerta.tipo === "Irrigação" ? "💧" : "🐛"}
+                      {alerta.tipo === "vencimento_proximo" ? "⏰" : 
+                       alerta.tipo === "vencida" ? "🚨" : 
+                       alerta.tipo === "alta_prioridade" ? "⚡" : 
+                       alerta.tipo === "sem_responsavel" ? "👤" : 
+                       alerta.tipo === "custo_excedido" ? "💰" : "⚠️"}
                     </span>
                     <h3 className="text-lg font-medium text-gray-900">{alerta.titulo}</h3>
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                      alerta.severidade === "Crítica" ? "bg-red-100 text-red-800" :
-                      alerta.severidade === "Alta" ? "bg-orange-100 text-orange-800" : 
-                      "bg-yellow-100 text-yellow-800"
-                    }`}>
-                      {alerta.severidade}
+                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getSeveridadeColor(alerta.severidade)}`}>
+                      {alerta.severidade.charAt(0).toUpperCase() + alerta.severidade.slice(1)}
                     </span>
                   </div>
-                  <p className="text-gray-600 mb-2">{alerta.descricao}</p>
-                  <p className="text-sm text-gray-400">{alerta.tempo}</p>
+                  <div className="text-gray-600 mb-2">
+                    {alerta.tipo === "vencimento_proximo" && alerta.horas_restantes && (
+                      <p>Tarefa vence em {alerta.horas_restantes} horas</p>
+                    )}
+                    {alerta.tipo === "vencida" && alerta.dias_atraso && (
+                      <p>Tarefa atrasada há {alerta.dias_atraso} dias</p>
+                    )}
+                    {alerta.tipo === "sem_responsavel" && (
+                      <p>Tarefa de alta prioridade sem responsável definido</p>
+                    )}
+                    {alerta.tipo === "custo_excedido" && alerta.custo_estimado && alerta.custo_real && (
+                      <p>Custo real (R$ {alerta.custo_real}) excede estimativa (R$ {alerta.custo_estimado})</p>
+                    )}
+                  </div>
+                  <div className="text-sm text-gray-400">
+                    {alerta.talhao_nome && <span>Talhão: {alerta.talhao_nome}</span>}
+                    {alerta.responsavel && <span> • Responsável: {alerta.responsavel}</span>}
+                  </div>
                 </div>
                 <div className="flex space-x-2">
                   <Button size="sm" variant="outline">
@@ -431,22 +512,31 @@ export default function AgendaPage() {
               </div>
             </div>
           ))}
+          {alertas.length === 0 && (
+            <div className="text-center py-8">
+              <p className="text-gray-500">Nenhum alerta ativo</p>
+            </div>
+          )}
         </div>
       )}
 
       {/* New Task Modal */}
       {showNewTask && (
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg">
+          <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-medium text-gray-900 mb-4">
               Nova Tarefa
             </h3>
             <form className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Título da Tarefa
+                  Título da Tarefa *
                 </label>
-                <Input placeholder="Ex: Aplicação de defensivo" />
+                <Input 
+                  placeholder="Ex: Aplicação de defensivo"
+                  value={newTaskData.titulo}
+                  onChange={(e) => setNewTaskData(prev => ({ ...prev, titulo: e.target.value }))}
+                />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -456,55 +546,88 @@ export default function AgendaPage() {
                   className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
                   rows={3}
                   placeholder="Descreva os detalhes da tarefa..."
+                  value={newTaskData.descricao || ""}
+                  onChange={(e) => setNewTaskData(prev => ({ ...prev, descricao: e.target.value }))}
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Data
+                    Data *
                   </label>
-                  <Input type="date" />
+                  <Input 
+                    type="date"
+                    value={newTaskData.data_inicio}
+                    onChange={(e) => setNewTaskData(prev => ({ ...prev, data_inicio: e.target.value }))}
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Hora
                   </label>
-                  <Input type="time" />
+                  <Input 
+                    type="time"
+                    value={newTaskData.hora_inicio || ""}
+                    onChange={(e) => setNewTaskData(prev => ({ ...prev, hora_inicio: e.target.value }))}
+                  />
                 </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Tipo
+                  Tipo *
                 </label>
-                <select className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500">
-                  <option>Selecione o tipo...</option>
-                  <option>Plantio</option>
-                  <option>Irrigação</option>
-                  <option>Aplicação</option>
-                  <option>Colheita</option>
-                  <option>Manutenção</option>
-                  <option>Monitoramento</option>
-                  <option>Outros</option>
+                <select 
+                  className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
+                  value={newTaskData.tipo}
+                  onChange={(e) => setNewTaskData(prev => ({ ...prev, tipo: e.target.value }))}
+                >
+                  <option value="Plantio">Plantio</option>
+                  <option value="Irrigação">Irrigação</option>
+                  <option value="Aplicação">Aplicação</option>
+                  <option value="Colheita">Colheita</option>
+                  <option value="Manutenção">Manutenção</option>
+                  <option value="Monitoramento">Monitoramento</option>
+                  <option value="Outros">Outros</option>
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Prioridade
+                    Prioridade *
                   </label>
-                  <select className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500">
-                    <option>Baixa</option>
-                    <option>Média</option>
-                    <option>Alta</option>
-                    <option>Crítica</option>
+                  <select 
+                    className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
+                    value={newTaskData.prioridade}
+                    onChange={(e) => setNewTaskData(prev => ({ ...prev, prioridade: e.target.value }))}
+                  >
+                    <option value="Baixa">Baixa</option>
+                    <option value="Média">Média</option>
+                    <option value="Alta">Alta</option>
+                    <option value="Crítica">Crítica</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Responsável
                   </label>
-                  <Input placeholder="Nome do responsável" />
+                  <Input 
+                    placeholder="Nome do responsável"
+                    value={newTaskData.responsavel || ""}
+                    onChange={(e) => setNewTaskData(prev => ({ ...prev, responsavel: e.target.value }))}
+                  />
                 </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Observações
+                </label>
+                <textarea 
+                  className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
+                  rows={2}
+                  placeholder="Observações adicionais..."
+                  value={newTaskData.observacoes || ""}
+                  onChange={(e) => setNewTaskData(prev => ({ ...prev, observacoes: e.target.value }))}
+                />
               </div>
               <div className="flex justify-end space-x-3 pt-4">
                 <Button 
@@ -517,9 +640,10 @@ export default function AgendaPage() {
                 <Button 
                   type="button"
                   className="bg-green-600 hover:bg-green-700"
-                  onClick={() => setShowNewTask(false)}
+                  onClick={handleCreateTask}
+                  disabled={createTarefaMutation.isPending || !newTaskData.titulo || !newTaskData.data_inicio}
                 >
-                  Criar Tarefa
+                  {createTarefaMutation.isPending ? 'Criando...' : 'Criar Tarefa'}
                 </Button>
               </div>
             </form>

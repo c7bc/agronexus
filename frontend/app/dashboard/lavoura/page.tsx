@@ -38,8 +38,14 @@ export default function LavouraPage() {
   const handleCreateTalhao = async () => {
     try {
       await createTalhaoMutation.mutateAsync({
-        ...newTalhaoForm,
-        area: parseFloat(newTalhaoForm.area)
+        nome: newTalhaoForm.nome,
+        cultura: newTalhaoForm.cultura,
+        variedade: newTalhaoForm.variedade,
+        area: parseFloat(newTalhaoForm.area),
+        data_plantio: newTalhaoForm.data_plantio,
+        coordenadas: newTalhaoForm.coordenadas,
+        observacoes: newTalhaoForm.observacoes,
+        status: "Preparação"
       });
       setShowAddForm(false);
       setNewTalhaoForm({
@@ -68,10 +74,14 @@ export default function LavouraPage() {
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case "Plantado": return "bg-green-100 text-green-800";
-      case "Preparando": return "bg-blue-100 text-blue-800";
-      case "Colheita": return "bg-yellow-100 text-yellow-800";
+      case "Plantio": return "bg-green-100 text-green-800";
+      case "Desenvolvimento": return "bg-blue-100 text-blue-800";
+      case "Floração": return "bg-purple-100 text-purple-800";
+      case "Frutificação": return "bg-orange-100 text-orange-800";
+      case "Maturação": return "bg-yellow-100 text-yellow-800";
+      case "Colheita": return "bg-red-100 text-red-800";
       case "Pousio": return "bg-gray-100 text-gray-800";
+      case "Preparação": return "bg-cyan-100 text-cyan-800";
       default: return "bg-gray-100 text-gray-800";
     }
   };
@@ -90,6 +100,19 @@ export default function LavouraPage() {
       "Alface": "🥬"
     };
     return icons[cultura] || "🌱";
+  };
+
+  const formatDate = (dateString: string | undefined) => {
+    if (!dateString) return "Não informado";
+    try {
+      return new Date(dateString).toLocaleDateString('pt-BR');
+    } catch {
+      return "Data inválida";
+    }
+  };
+
+  const formatArea = (area: number | undefined) => {
+    return area ? area.toFixed(1) : "0.0";
   };
 
   if (isLoading) {
@@ -211,8 +234,8 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Área Total</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.area_total_hectares || 
-                        talhoes.reduce((sum, t) => sum + (t.area_hectares || 0), 0).toFixed(1)
+                      {stats?.area_total || 
+                        talhoes.reduce((sum, t) => sum + (t.area || 0), 0).toFixed(1)
                       } ha
                     </p>
                   </div>
@@ -230,7 +253,7 @@ export default function LavouraPage() {
                     <p className="text-sm font-medium text-gray-600">Em Cultivo</p>
                     <p className="text-2xl font-bold text-gray-900">
                       {stats?.talhoes_ativos || 
-                        talhoes.filter(t => t.status === 'Plantado').length
+                        talhoes.filter(t => ['Desenvolvimento', 'Floração', 'Frutificação'].includes(t.status || '')).length
                       }
                     </p>
                   </div>
@@ -265,7 +288,7 @@ export default function LavouraPage() {
                 {Object.entries(
                   talhoes.reduce((acc, talhao) => {
                     const cultura = talhao.cultura || 'Não definida';
-                    acc[cultura] = (acc[cultura] || 0) + (talhao.area_hectares || 0);
+                    acc[cultura] = (acc[cultura] || 0) + (talhao.area || 0);
                     return acc;
                   }, {} as Record<string, number>)
                 ).map(([cultura, area]) => (
@@ -275,6 +298,11 @@ export default function LavouraPage() {
                     <div className="text-sm text-gray-600">{area.toFixed(1)} ha</div>
                   </div>
                 ))}
+                {talhoes.length === 0 && (
+                  <div className="col-span-4 text-center py-8 text-gray-500">
+                    Nenhum talhão cadastrado
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -334,24 +362,24 @@ export default function LavouraPage() {
                                 {talhao.nome}
                               </div>
                               <div className="text-sm text-gray-500">
-                                {talhao.variedade}
+                                {talhao.variedade || "Não especificada"}
                               </div>
                             </div>
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {talhao.cultura}
+                          {talhao.cultura || "Não definida"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {talhao.area_hectares} ha
+                          {formatArea(talhao.area)} ha
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <Badge className={getStatusColor(talhao.status || "")}>
-                            {talhao.status}
+                            {talhao.status || "Indefinido"}
                           </Badge>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {talhao.data_plantio || "Não informado"}
+                          {formatDate(talhao.data_plantio)}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                           <div className="flex space-x-2">
@@ -392,31 +420,80 @@ export default function LavouraPage() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Histórico de Produção</CardTitle>
+              <CardTitle>Análise de Produção</CardTitle>
             </CardHeader>
             <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                <div className="bg-green-50 p-4 rounded-lg">
+                  <h4 className="font-medium text-green-800">Produção Estimada</h4>
+                  <p className="text-2xl font-bold text-green-900">
+                    {talhoes.reduce((sum, t) => sum + ((t.produtividade_esperada || 3.2) * (t.area || 0)), 0).toFixed(1)} t
+                  </p>
+                </div>
+                <div className="bg-blue-50 p-4 rounded-lg">
+                  <h4 className="font-medium text-blue-800">Produção Real</h4>
+                  <p className="text-2xl font-bold text-blue-900">
+                    {talhoes.reduce((sum, t) => sum + ((t.produtividade_real || 0) * (t.area || 0)), 0).toFixed(1)} t
+                  </p>
+                </div>
+                <div className="bg-yellow-50 p-4 rounded-lg">
+                  <h4 className="font-medium text-yellow-800">Eficiência</h4>
+                  <p className="text-2xl font-bold text-yellow-900">
+                    {((talhoes.reduce((sum, t) => sum + ((t.produtividade_real || 0) * (t.area || 0)), 0) / 
+                       Math.max(talhoes.reduce((sum, t) => sum + ((t.produtividade_esperada || 3.2) * (t.area || 0)), 0), 1)) * 100).toFixed(1)}%
+                  </p>
+                </div>
+              </div>
+
               <div className="space-y-4">
-                {talhoes.filter(t => t.status === 'Colheita' || t.producao_estimada).map((talhao) => (
+                <h4 className="font-medium text-gray-900">Histórico por Talhão</h4>
+                {talhoes.map((talhao) => (
                   <div key={talhao.id} className="border border-gray-200 rounded-lg p-4">
                     <div className="flex justify-between items-start">
                       <div>
                         <h4 className="font-medium text-gray-900">{talhao.nome}</h4>
                         <p className="text-sm text-gray-500">
-                          {talhao.cultura} - {talhao.area_hectares} ha
+                          {talhao.cultura} - {formatArea(talhao.area)} ha
+                        </p>
+                        <p className="text-sm text-gray-500">
+                          Status: {talhao.status || "Indefinido"}
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="text-lg font-bold text-green-600">
-                          {talhao.producao_estimada || "3.2"} t/ha
-                        </p>
-                        <p className="text-sm text-gray-500">
-                          Produção estimada
-                        </p>
+                        <div className="space-y-1">
+                          <div>
+                            <p className="text-sm text-gray-500">Produtividade Esperada</p>
+                            <p className="font-medium text-green-600">
+                              {(talhao.produtividade_esperada || 3.2).toFixed(1)} t/ha
+                            </p>
+                          </div>
+                          {talhao.produtividade_real && (
+                            <div>
+                              <p className="text-sm text-gray-500">Produtividade Real</p>
+                              <p className="font-medium text-blue-600">
+                                {talhao.produtividade_real.toFixed(1)} t/ha
+                              </p>
+                            </div>
+                          )}
+                          <div>
+                            <p className="text-sm text-gray-500">Produção Total Estimada</p>
+                            <p className="font-medium text-gray-900">
+                              {((talhao.produtividade_esperada || 3.2) * (talhao.area || 0)).toFixed(1)} t
+                            </p>
+                          </div>
+                        </div>
                       </div>
                     </div>
+                    {talhao.data_colheita_prevista && (
+                      <div className="mt-2 pt-2 border-t">
+                        <p className="text-sm text-gray-600">
+                          Colheita prevista: {formatDate(talhao.data_colheita_prevista)}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 ))}
-                {talhoes.filter(t => t.status === 'Colheita' || t.producao_estimada).length === 0 && (
+                {talhoes.length === 0 && (
                   <div className="text-center py-8 text-gray-500">
                     Nenhum dado de produção disponível
                   </div>
@@ -443,8 +520,8 @@ export default function LavouraPage() {
               <Input
                 type="number"
                 placeholder="Área (hectares)"
-                value={newTalhaoForm.area_hectares}
-                onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, area_hectares: e.target.value })}
+                value={newTalhaoForm.area}
+                onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, area: e.target.value })}
               />
               <select
                 value={newTalhaoForm.cultura}
@@ -472,11 +549,16 @@ export default function LavouraPage() {
                 value={newTalhaoForm.coordenadas}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, coordenadas: e.target.value })}
               />
+              <Input
+                placeholder="Observações"
+                value={newTalhaoForm.observacoes}
+                onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, observacoes: e.target.value })}
+              />
             </div>
             <div className="flex space-x-3 mt-6">
               <Button
                 onClick={handleCreateTalhao}
-                disabled={createTalhaoMutation.isPending}
+                disabled={createTalhaoMutation.isPending || !newTalhaoForm.nome || !newTalhaoForm.area || !newTalhaoForm.cultura}
                 className="flex-1 bg-green-600 hover:bg-green-700"
               >
                 {createTalhaoMutation.isPending ? "Criando..." : "Criar Talhão"}
@@ -511,246 +593,65 @@ export default function LavouraPage() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <p className="text-sm font-medium text-gray-600">Cultura</p>
-                <p className="text-sm text-gray-900">{selectedTalhao.cultura}</p>
+                <p className="text-sm text-gray-900">{selectedTalhao.cultura || "Não definida"}</p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Variedade</p>
+                <p className="text-sm text-gray-900">{selectedTalhao.variedade || "Não especificada"}</p>
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-600">Área</p>
-                <p className="text-sm text-gray-900">{selectedTalhao.area_hectares} ha</p>
+                <p className="text-sm text-gray-900">{formatArea(selectedTalhao.area)} ha</p>
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-600">Status</p>
-                <p className="text-sm text-gray-900">{selectedTalhao.status}</p>
+                <p className="text-sm text-gray-900">{selectedTalhao.status || "Indefinido"}</p>
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-600">Data Plantio</p>
-                <p className="text-sm text-gray-900">{selectedTalhao.data_plantio || "Não informado"}</p>
+                <p className="text-sm text-gray-900">{formatDate(selectedTalhao.data_plantio)}</p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Colheita Prevista</p>
+                <p className="text-sm text-gray-900">{formatDate(selectedTalhao.data_colheita_prevista)}</p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Produtividade Esperada</p>
+                <p className="text-sm text-gray-900">
+                  {selectedTalhao.produtividade_esperada?.toFixed(1) || "Não definida"} t/ha
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Custo por Hectare</p>
+                <p className="text-sm text-gray-900">
+                  {selectedTalhao.custo_hectare ? `R$ ${selectedTalhao.custo_hectare.toFixed(2)}` : "Não definido"}
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Tipo de Solo</p>
+                <p className="text-sm text-gray-900">{selectedTalhao.tipo_solo || "Não informado"}</p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">pH do Solo</p>
+                <p className="text-sm text-gray-900">
+                  {selectedTalhao.ph_solo ? selectedTalhao.ph_solo.toFixed(1) : "Não informado"}
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Coordenadas</p>
+                <p className="text-sm text-gray-900">{selectedTalhao.coordenadas || "Não informadas"}</p>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-600">Receita Esperada</p>
+                <p className="text-sm text-gray-900">
+                  {selectedTalhao.receita_esperada ? `R$ ${selectedTalhao.receita_esperada.toFixed(2)}` : "Não calculada"}
+                </p>
               </div>
               <div className="col-span-2">
                 <p className="text-sm font-medium text-gray-600">Observações</p>
                 <p className="text-sm text-gray-900">{selectedTalhao.observacoes || "Nenhuma observação"}</p>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-      {/* Header */}
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Gestão de Lavoura</h1>
-          <p className="text-gray-600">Gerencie seus talhões e culturas</p>
-        </div>
-        <Button 
-          onClick={() => setShowAddForm(true)}
-          className="bg-green-600 hover:bg-green-700"
-        >
-          + Novo Talhão
-        </Button>
-      </div>
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <div className="bg-white rounded-lg shadow-sm p-6">
-          <div className="flex items-center">
-            <div className="p-2 bg-green-100 rounded-lg">
-              🌾
-            </div>
-            <div className="ml-4">
-              <p className="text-sm font-medium text-gray-500">Total Talhões</p>
-              <p className="text-2xl font-bold text-gray-900">{talhoes.length}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-lg shadow-sm p-6">
-          <div className="flex items-center">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              📏
-            </div>
-            <div className="ml-4">
-              <p className="text-sm font-medium text-gray-500">Área Total</p>
-              <p className="text-2xl font-bold text-gray-900">
-                {talhoes.reduce((acc, t) => acc + t.area, 0).toFixed(1)} ha
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-lg shadow-sm p-6">
-          <div className="flex items-center">
-            <div className="p-2 bg-yellow-100 rounded-lg">
-              🌱
-            </div>
-            <div className="ml-4">
-              <p className="text-sm font-medium text-gray-500">Em Desenvolvimento</p>
-              <p className="text-2xl font-bold text-gray-900">
-                {talhoes.filter(t => t.status === "Desenvolvimento").length}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-lg shadow-sm p-6">
-          <div className="flex items-center">
-            <div className="p-2 bg-green-100 rounded-lg">
-              📈
-            </div>
-            <div className="ml-4">
-              <p className="text-sm font-medium text-gray-500">Produtividade Média</p>
-              <p className="text-2xl font-bold text-gray-900">4.6 t/ha</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Talhões Table */}
-      <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-200">
-          <h3 className="text-lg font-medium text-gray-900">Meus Talhões</h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Talhão
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Cultura
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Área (ha)
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Plantio
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Colheita Prevista
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Produtividade
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Ações
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {talhoes.map((talhao) => (
-                <tr key={talhao.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {talhao.nome}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.cultura}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.area}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.data_plantio ? new Date(talhao.data_plantio).toLocaleDateString("pt-BR") : 'Não informado'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.data_colheita_prevista ? new Date(talhao.data_colheita_prevista).toLocaleDateString("pt-BR") : 'Não informado'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                      talhao.status === "Desenvolvimento" 
-                        ? "bg-yellow-100 text-yellow-800"
-                        : talhao.status === "Floração"
-                        ? "bg-blue-100 text-blue-800"
-                        : "bg-green-100 text-green-800"
-                    }`}>
-                      {talhao.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.produtividade_real ? `${talhao.produtividade_real} t/ha` : 
-                     talhao.produtividade_esperada ? `${talhao.produtividade_esperada} t/ha (prev)` : 
-                     'Não informado'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    <button className="text-green-600 hover:text-green-900 mr-3">
-                      Editar
-                    </button>
-                    <button className="text-blue-600 hover:text-blue-900">
-                      Ver Detalhes
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Add New Talhão Modal */}
-      {showAddForm && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md">
-            <h3 className="text-lg font-medium text-gray-900 mb-4">
-              Novo Talhão
-            </h3>
-            <form className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Nome do Talhão
-                </label>
-                <Input placeholder="Ex: Talhão D4" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Cultura
-                </label>
-                <select className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500">
-                  <option>Selecione...</option>
-                  <option>Soja</option>
-                  <option>Milho</option>
-                  <option>Algodão</option>
-                  <option>Café</option>
-                  <option>Cana-de-açúcar</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Área (hectares)
-                </label>
-                <Input type="number" placeholder="0.0" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Data de Plantio
-                </label>
-                <Input type="date" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Previsão de Colheita
-                </label>
-                <Input type="date" />
-              </div>
-              <div className="flex justify-end space-x-3 pt-4">
-                <Button 
-                  type="button" 
-                  variant="outline"
-                  onClick={() => setShowAddForm(false)}
-                >
-                  Cancelar
-                </Button>
-                <Button 
-                  type="button"
-                  className="bg-green-600 hover:bg-green-700"
-                  onClick={() => setShowAddForm(false)}
-                >
-                  Criar Talhão
-                </Button>
-              </div>
-            </form>
           </div>
         </div>
       )}
