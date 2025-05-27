@@ -5,6 +5,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+// Flag de desenvolvimento
+const inDevelopment = true;
+
 // Dados simulados
 const categorias = [
   { id: "sementes", nome: "Sementes", icon: "🌱", count: 24 },
@@ -134,6 +137,40 @@ export default function MarketplacePage() {
   const [categoriaFiltro, setCategoriaFiltro] = useState("todos");
   const [busca, setBusca] = useState("");
   const [carrinho, setCarrinho] = useState<{id: number, nome: string, preco: number, quantidade: number}[]>([]);
+
+  // Componente para desenvolvimento
+  if (inDevelopment) {
+    return (
+      <div className="container mx-auto px-4 py-8">
+        <Card className="max-w-2xl mx-auto">
+          <CardHeader className="text-center">
+            <CardTitle className="flex items-center justify-center gap-2 text-2xl">
+              🚧 Marketplace em Desenvolvimento
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-center space-y-4">
+            <p className="text-gray-600">
+              O marketplace está sendo desenvolvido com integração completa ao backend.
+            </p>
+            <div className="space-y-2 text-left bg-gray-50 p-4 rounded-lg">
+              <h4 className="font-semibold">Funcionalidades em desenvolvimento:</h4>
+              <ul className="list-disc list-inside space-y-1 text-sm text-gray-600">
+                <li>Integração com fornecedores reais</li>
+                <li>Sistema de pagamento seguro</li>
+                <li>Rastreamento de pedidos em tempo real</li>
+                <li>Avaliações e reviews verificados</li>
+                <li>Negociação de preços direto com fornecedores</li>
+                <li>Cotação automática de fretes</li>
+              </ul>
+            </div>
+            <Badge variant="secondary" className="mx-auto">
+              Versão atual: Demonstração com dados simulados
+            </Badge>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   const produtosFiltrados = produtos.filter(produto => {
     const matchCategoria = categoriaFiltro === "todos" || produto.categoria === categoriaFiltro;

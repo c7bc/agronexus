@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/lib/store";
 
 const navigation = [
   { 
@@ -57,6 +58,21 @@ const navigation = [
 
 export default function DashboardSidebar() {
   const pathname = usePathname();
+  const { user, logout } = useAuthStore();
+
+  const handleLogout = () => {
+    logout();
+  };
+
+  // Get user initials for avatar
+  const getUserInitials = (name: string) => {
+    return name
+      .split(' ')
+      .map(word => word[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+  };
 
   return (
     <div className="w-64 bg-white shadow-lg flex flex-col">
@@ -98,16 +114,25 @@ export default function DashboardSidebar() {
       <div className="px-4 py-4 border-t border-gray-200">
         <div className="flex items-center space-x-3">
           <div className="w-10 h-10 rounded-full bg-green-500 flex items-center justify-center text-white font-bold">
-            J
+            {user ? getUserInitials(user.name) : 'U'}
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-gray-900 truncate">
-              João Silva
+              {user?.name || 'Usuário'}
             </p>
             <p className="text-sm text-gray-500 truncate">
-              Plano Premium
+              {user?.plan || 'Plano Gratuito'}
             </p>
           </div>
+          <button
+            onClick={handleLogout}
+            className="text-gray-400 hover:text-gray-600 transition-colors"
+            title="Sair"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+          </button>
         </div>
       </div>
 

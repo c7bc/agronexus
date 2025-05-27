@@ -3,43 +3,49 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-const talhoes = [
-  {
-    id: 1,
-    nome: "Talhão A1",
-    cultura: "Soja",
-    area: 15.5,
-    plantio: "2024-10-15",
-    colheita: "2025-02-15",
-    status: "Desenvolvimento",
-    produtividade: "3.2 ton/ha",
-  },
-  {
-    id: 2,
-    nome: "Talhão B2",
-    cultura: "Milho",
-    area: 12.3,
-    plantio: "2024-09-20",
-    colheita: "2025-01-20",
-    status: "Floração",
-    produtividade: "8.5 ton/ha",
-  },
-  {
-    id: 3,
-    nome: "Talhão C3",
-    cultura: "Algodão",
-    area: 18.7,
-    plantio: "2024-11-01",
-    colheita: "2025-04-01",
-    status: "Germinação",
-    produtividade: "2.1 ton/ha",
-  },
-];
+import { useTalhoes, useCreateTalhao, useDeleteTalhao } from "@/lib/hooks";
+import { Talhao } from "@/lib/types";
 
 export default function LavouraPage() {
-  // const [selectedTalhao, setSelectedTalhao] = useState(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const { data: talhoesData, isLoading, error } = useTalhoes();
+  const createTalhaoMutation = useCreateTalhao();
+  const deleteTalhaoMutation = useDeleteTalhao();
+
+  const talhoes = talhoesData?.data || [];
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Gestão de Lavoura</h1>
+            <p className="text-gray-600">Carregando dados...</p>
+          </div>
+        </div>
+        <div className="bg-white rounded-lg shadow-sm p-6">
+          <div className="animate-pulse space-y-4">
+            <div className="h-4 bg-gray-200 rounded w-1/4"></div>
+            <div className="h-4 bg-gray-200 rounded w-1/2"></div>
+            <div className="h-4 bg-gray-200 rounded w-3/4"></div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+          <h3 className="text-red-800 font-medium">Erro ao carregar dados</h3>
+          <p className="text-red-600 text-sm mt-1">
+            Não foi possível carregar os dados dos talhões. Tente novamente.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -160,10 +166,10 @@ export default function LavouraPage() {
                     {talhao.area}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {new Date(talhao.plantio).toLocaleDateString("pt-BR")}
+                    {talhao.data_plantio ? new Date(talhao.data_plantio).toLocaleDateString("pt-BR") : 'Não informado'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {new Date(talhao.colheita).toLocaleDateString("pt-BR")}
+                    {talhao.data_colheita_prevista ? new Date(talhao.data_colheita_prevista).toLocaleDateString("pt-BR") : 'Não informado'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
@@ -177,7 +183,9 @@ export default function LavouraPage() {
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {talhao.produtividade}
+                    {talhao.produtividade_real ? `${talhao.produtividade_real} t/ha` : 
+                     talhao.produtividade_esperada ? `${talhao.produtividade_esperada} t/ha (prev)` : 
+                     'Não informado'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <button className="text-green-600 hover:text-green-900 mr-3">

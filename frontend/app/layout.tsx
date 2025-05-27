@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Roboto, Open_Sans } from "next/font/google";
 import "./globals.css";
 import PWAInstaller from "@/components/pwa-installer";
+import AppProviders from "@/lib/providers";
 
 const roboto = Roboto({
   variable: "--font-roboto",
@@ -83,8 +84,10 @@ export default function RootLayout({
       <body
         className={`${roboto.variable} ${openSans.variable} font-roboto antialiased`}
       >
-        <PWAInstaller />
-        {children}
+        <AppProviders>
+          <PWAInstaller />
+          {children}
+        </AppProviders>
       </body>
     </html>
   );

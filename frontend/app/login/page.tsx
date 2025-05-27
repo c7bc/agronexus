@@ -1,90 +1,57 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-// Contas de teste para demonstração
-const contasTeste = {
-  "joao@free.com": {
-    senha: "123456",
-    plano: "Free",
-    nome: "João Silva",
-    fazenda: "Fazenda São João",
-    tipo: "Pequeno Produtor"
-  },
-  "maria@premium.com": {
-    senha: "123456", 
-    plano: "Premium",
-    nome: "Maria Santos",
-    fazenda: "Fazenda Santa Maria",
-    tipo: "Médio Produtor"
-  },
-  "carlos@enterprise.com": {
-    senha: "123456",
-    plano: "Enterprise", 
-    nome: "Carlos Oliveira",
-    fazenda: "Agropecuária Oliveira Ltda",
-    tipo: "Grande Produtor"
-  }
-};
+import { useAuthStore } from "@/lib/store";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState("");
-  const [carregando, setCarregando] = useState(false);
   const router = useRouter();
+  const { login, isLoading, isAuthenticated } = useAuthStore();
+
+  // Redirecionar se já autenticado
+  useEffect(() => {
+    if (isAuthenticated) {
+      router.push("/dashboard");
+    }
+  }, [isAuthenticated, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCarregando(true);
     setErro("");
 
-    // Simular delay de autenticação
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    const conta = contasTeste[email as keyof typeof contasTeste];
-    
-    if (conta && conta.senha === senha) {
-      // Salvar dados da sessão no localStorage (para demonstração)
-      localStorage.setItem("agronexus_user", JSON.stringify({
-        email,
-        nome: conta.nome,
-        fazenda: conta.fazenda,
-        plano: conta.plano,
-        tipo: conta.tipo,
-        loggedIn: true
-      }));
-      
-      router.push("/dashboard");
-    } else {
-      setErro("Email ou senha incorretos");
+    try {
+      const success = await login(email, senha);
+      if (success) {
+        router.push("/dashboard");
+      } else {
+        setErro("Email ou senha incorretos");
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "Erro ao fazer login";
+      setErro(errorMessage);
     }
-    
-    setCarregando(false);
   };
 
-  const loginRapido = (email: string) => {
-    const conta = contasTeste[email as keyof typeof contasTeste];
+  const loginRapido = async (email: string) => {
     setEmail(email);
     setSenha("123456");
     
-    // Auto login
-    setTimeout(() => {
-      localStorage.setItem("agronexus_user", JSON.stringify({
-        email,
-        nome: conta.nome,
-        fazenda: conta.fazenda,
-        plano: conta.plano,
-        tipo: conta.tipo,
-        loggedIn: true
-      }));
-      router.push("/dashboard");
-    }, 500);
+    try {
+      const success = await login(email, "123456");
+      if (success) {
+        router.push("/dashboard");
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "Erro ao fazer login";
+      setErro(errorMessage);
+    }
   };
 
   return (
@@ -146,10 +113,10 @@ export default function LoginPage() {
 
               <Button
                 type="submit"
-                disabled={carregando}
+                disabled={isLoading}
                 className="w-full bg-green-600 hover:bg-green-700 text-white"
               >
-                {carregando ? "Entrando..." : "Entrar"}
+                {isLoading ? "Entrando..." : "Entrar"}
               </Button>
             </form>
 

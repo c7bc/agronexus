@@ -7,6 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useAuthStore } from "@/lib/store";
+import { setOfflineData, isOffline } from "@/lib/pwa";
 
 // Dados dos planos
 const planos = {
@@ -54,6 +56,7 @@ export default function CadastroPage() {
   const [planoSelecionado, setPlanoSelecionado] = useState("free");
   const [carregando, setCarregando] = useState(false);
   const router = useRouter();
+  const { register } = useAuthStore();
 
   // Dados do formulário
   const [dadosPessoais, setDadosPessoais] = useState({
@@ -79,20 +82,47 @@ export default function CadastroPage() {
   const handleCadastro = async () => {
     setCarregando(true);
     
-    // Simular processo de cadastro
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    // Salvar dados da sessão
-    localStorage.setItem("agronexus_user", JSON.stringify({
-      email: dadosPessoais.email,
-      nome: dadosPessoais.nome,
-      fazenda: dadosFazenda.nomeFazenda,
-      plano: planos[planoSelecionado as keyof typeof planos].nome,
-      tipo: dadosFazenda.tipoProducao,
-      loggedIn: true
-    }));
-    
-    router.push("/dashboard");
+    try {
+      // Preparar dados para registro
+      const userData = {
+        name: dadosPessoais.nome,
+        email: dadosPessoais.email,
+        password: dadosPessoais.senha,
+        phone: dadosPessoais.telefone,
+        farm_name: dadosFazenda.nomeFazenda,
+        farm_address: `${dadosFazenda.endereco}, ${dadosFazenda.cidade}, ${dadosFazenda.estado}`,
+        farm_area: parseFloat(dadosFazenda.areaTotal),
+        plan: planos[planoSelecionado as keyof typeof planos].nome
+      };
+
+      if (isOffline()) {
+        // Salvar dados offline para sincronização posterior
+        setOfflineData('pending_registration', userData);
+        
+        // Salvar dados da sessão localmente
+        localStorage.setItem("agronexus_user", JSON.stringify({
+          email: dadosPessoais.email,
+          nome: dadosPessoais.nome,
+          fazenda: dadosFazenda.nomeFazenda,
+          plano: planos[planoSelecionado as keyof typeof planos].nome,
+          tipo: dadosFazenda.tipoProducao,
+          loggedIn: true,
+          offline: true
+        }));
+        
+        alert("Sem conexão. Dados salvos para sincronização posterior.");
+      } else {
+        // Registrar via backend real
+        await register(userData);
+      }
+      
+      router.push("/dashboard");
+    } catch (error) {
+      console.error("Erro no cadastro:", error);
+      alert("Erro ao realizar cadastro. Tente novamente.");
+    } finally {
+      setCarregando(false);
+    }
   };
 
   return (

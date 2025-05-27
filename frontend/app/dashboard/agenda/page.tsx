@@ -3,54 +3,12 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTarefas, useTarefaStats, useUpdateTarefa } from "@/lib/hooks";
+import { usePrevisaoClima } from "@/lib/hooks";
+import { format, parseISO } from "date-fns";
+import { ptBR } from "date-fns/locale";
 
-const tarefas = [
-  {
-    id: 1,
-    titulo: "Irrigação Talhão A1",
-    descricao: "Aplicar 25mm de água no talhão de soja",
-    data: "2024-05-27",
-    hora: "06:00",
-    status: "Pendente",
-    prioridade: "Alta",
-    talhao: "Talhão A1",
-    responsavel: "João Silva",
-  },
-  {
-    id: 2,
-    titulo: "Aplicação de Fertilizante",
-    descricao: "Aplicar NPK 20-05-20 no milho",
-    data: "2024-05-28",
-    hora: "07:30",
-    status: "Agendado",
-    prioridade: "Média",
-    talhao: "Talhão B2",
-    responsavel: "Carlos Santos",
-  },
-  {
-    id: 3,
-    titulo: "Monitoramento de Pragas",
-    descricao: "Verificar presença de lagarta no algodão",
-    data: "2024-05-29",
-    hora: "08:00",
-    status: "Em Andamento",
-    prioridade: "Alta",
-    talhao: "Talhão C3",
-    responsavel: "Maria Oliveira",
-  },
-  {
-    id: 4,
-    titulo: "Colheita Soja",
-    descricao: "Início da colheita do talhão de soja",
-    data: "2024-06-15",
-    hora: "05:00",
-    status: "Agendado",
-    prioridade: "Crítica",
-    talhao: "Talhão A1",
-    responsavel: "Equipe Colheita",
-  },
-];
-
+// Mock alerts for now - can be integrated with real API later
 const alertas = [
   {
     id: 1,
@@ -80,33 +38,90 @@ const alertas = [
 
 export default function AgendaPage() {
   const [showNewTask, setShowNewTask] = useState(false);
-  const [viewMode, setViewMode] = useState("agenda"); // agenda, tarefas, alertas
+  const [viewMode, setViewMode] = useState("agenda");
+  
+  // Fetch real data from APIs
+  const { data: tarefasResponse, isLoading: tarefasLoading } = useTarefas();
+  const { data: tarefaStats, isLoading: statsLoading } = useTarefaStats();
+  const { data: previsaoClima } = usePrevisaoClima(7);
+  const updateTarefaMutation = useUpdateTarefa();
+
+  // Extract tasks array from paginated response
+  const tarefas = tarefasResponse?.data || [];
+
+  const handleCompleteTask = async (taskId: string) => {
+    try {
+      await updateTarefaMutation.mutateAsync({
+        id: taskId,
+        data: { status: 'Concluída' }
+      });
+    } catch (error) {
+      console.error('Erro ao concluir tarefa:', error);
+    }
+  };
 
   const getPriorityColor = (prioridade: string) => {
-    switch (prioridade) {
-      case "Crítica":
+    switch (prioridade.toLowerCase()) {
+      case "crítica":
         return "bg-red-100 text-red-800";
-      case "Alta":
+      case "alta":
         return "bg-orange-100 text-orange-800";
-      case "Média":
+      case "média":
         return "bg-yellow-100 text-yellow-800";
+      case "baixa":
+        return "bg-gray-100 text-gray-800";
       default:
         return "bg-gray-100 text-gray-800";
     }
   };
 
   const getStatusColor = (status: string) => {
-    switch (status) {
-      case "Concluído":
+    switch (status.toLowerCase()) {
+      case "concluída":
         return "bg-green-100 text-green-800";
-      case "Em Andamento":
+      case "em andamento":
         return "bg-blue-100 text-blue-800";
-      case "Agendado":
-        return "bg-purple-100 text-purple-800";
+      case "pendente":
+        return "bg-yellow-100 text-yellow-800";
+      case "cancelada":
+        return "bg-red-100 text-red-800";
       default:
         return "bg-gray-100 text-gray-800";
     }
   };
+
+  const formatDateTime = (dateStr: string, timeStr?: string) => {
+    try {
+      const date = parseISO(dateStr);
+      return {
+        date: format(date, "dd/MM/yyyy", { locale: ptBR }),
+        time: timeStr || format(date, "HH:mm", { locale: ptBR })
+      };
+    } catch {
+      return { date: "Data inválida", time: "" };
+    }
+  };
+
+  // Get today's tasks
+  const today = new Date().toISOString().split('T')[0];
+  const todayTasks = tarefas.filter(tarefa => 
+    tarefa.data_inicio?.startsWith(today)
+  );
+
+  // Count tasks by status
+  const tarefasPendentes = tarefas.filter(t => t.status === 'Pendente').length;
+  const tarefasConcluidas = tarefas.filter(t => t.status === 'Concluída').length;
+
+  if (tarefasLoading || statsLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600 mx-auto"></div>
+          <p className="mt-2 text-gray-500">Carregando agenda...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -167,7 +182,7 @@ export default function AgendaPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-500">Tarefas Hoje</p>
-              <p className="text-2xl font-bold text-gray-900">3</p>
+              <p className="text-2xl font-bold text-gray-900">{todayTasks.length}</p>
             </div>
           </div>
         </div>
@@ -179,7 +194,7 @@ export default function AgendaPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-500">Pendentes</p>
-              <p className="text-2xl font-bold text-gray-900">5</p>
+              <p className="text-2xl font-bold text-gray-900">{tarefasPendentes}</p>
             </div>
           </div>
         </div>
@@ -191,7 +206,7 @@ export default function AgendaPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-500">Concluídas</p>
-              <p className="text-2xl font-bold text-gray-900">12</p>
+              <p className="text-2xl font-bold text-gray-900">{tarefasConcluidas}</p>
             </div>
           </div>
         </div>
@@ -216,43 +231,65 @@ export default function AgendaPage() {
           <div className="bg-white rounded-lg shadow-sm p-6">
             <h3 className="text-lg font-medium text-gray-900 mb-4">📅 Próximas Atividades</h3>
             <div className="space-y-4">
-              {tarefas.slice(0, 4).map((tarefa) => (
-                <div key={tarefa.id} className="border-l-4 border-green-500 pl-4 py-2">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-medium text-gray-900">{tarefa.titulo}</h4>
-                      <p className="text-sm text-gray-500">{tarefa.talhao}</p>
-                      <p className="text-xs text-gray-400">
-                        {new Date(tarefa.data).toLocaleDateString("pt-BR")} às {tarefa.hora}
-                      </p>
+              {tarefas.slice(0, 4).map((tarefa) => {
+                const { date, time } = formatDateTime(tarefa.data_inicio, tarefa.hora_inicio);
+                return (
+                  <div key={tarefa.id} className="border-l-4 border-green-500 pl-4 py-2">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h4 className="font-medium text-gray-900">{tarefa.titulo}</h4>
+                        <p className="text-sm text-gray-500">{tarefa.talhao_id ? `Talhão ${tarefa.talhao_id}` : 'Sem talhão'}</p>
+                        <p className="text-xs text-gray-400">
+                          {date} às {time}
+                        </p>
+                      </div>
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityColor(tarefa.prioridade)}`}>
+                        {tarefa.prioridade}
+                      </span>
                     </div>
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityColor(tarefa.prioridade)}`}>
-                      {tarefa.prioridade}
-                    </span>
                   </div>
-                </div>
-              ))}
+                );
+              })}
+              {tarefas.length === 0 && (
+                <p className="text-gray-500 text-center py-4">Nenhuma tarefa encontrada</p>
+              )}
             </div>
           </div>
 
           {/* Quick Weather */}
           <div className="bg-white rounded-lg shadow-sm p-6">
             <h3 className="text-lg font-medium text-gray-900 mb-4">🌤️ Previsão Semanal</h3>
-            <div className="grid grid-cols-7 gap-2">
-              {["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((dia, index) => (
-                <div key={index} className="text-center p-2 border rounded">
-                  <p className="text-xs text-gray-500">{dia}</p>
-                  <div className="text-lg my-1">
-                    {index === 0 ? "☀️" : index === 1 ? "🌧️" : index === 2 ? "⛅" : "☀️"}
+            {previsaoClima && previsaoClima.length > 0 ? (
+              <div className="grid grid-cols-7 gap-2">
+                {previsaoClima.slice(0, 7).map((clima, index) => (
+                  <div key={index} className="text-center p-2 border rounded">
+                    <p className="text-xs text-gray-500">
+                      {format(parseISO(clima.data), "EEE", { locale: ptBR })}
+                    </p>
+                    <div className="text-lg my-1">
+                      {clima.condicao_tempo?.includes('chuva') ? "🌧️" : 
+                       clima.condicao_tempo?.includes('nublado') ? "⛅" : "☀️"}
+                    </div>
+                    <p className="text-xs font-medium">{Math.round(clima.temperatura_max || 25)}°</p>
                   </div>
-                  <p className="text-xs font-medium">{25 + index}°</p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-7 gap-2">
+                {["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((dia, index) => (
+                  <div key={index} className="text-center p-2 border rounded">
+                    <p className="text-xs text-gray-500">{dia}</p>
+                    <div className="text-lg my-1">
+                      {index === 0 ? "☀️" : index === 1 ? "🌧️" : index === 2 ? "⛅" : "☀️"}
+                    </div>
+                    <p className="text-xs font-medium">{25 + index}°</p>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="mt-4 p-3 bg-blue-50 rounded-lg">
               <p className="text-sm text-blue-800">
-                <strong>💧 Recomendação:</strong> Chuva prevista para segunda-feira. 
-                Ideal para adiar irrigação no Talhão A1.
+                <strong>💧 Recomendação:</strong> Monitore as condições climáticas antes de realizar atividades de campo.
               </p>
             </div>
           </div>
@@ -272,7 +309,7 @@ export default function AgendaPage() {
                     Tarefa
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Talhão
+                    Tipo
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Data/Hora
@@ -292,53 +329,67 @@ export default function AgendaPage() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {tarefas.map((tarefa) => (
-                  <tr key={tarefa.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div>
-                        <div className="text-sm font-medium text-gray-900">
-                          {tarefa.titulo}
+                {tarefas.map((tarefa) => {
+                  const { date, time } = formatDateTime(tarefa.data_inicio, tarefa.hora_inicio);
+                  return (
+                    <tr key={tarefa.id} className="hover:bg-gray-50">
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <div>
+                          <div className="text-sm font-medium text-gray-900">
+                            {tarefa.titulo}
+                          </div>
+                          <div className="text-sm text-gray-500">
+                            {tarefa.descricao}
+                          </div>
                         </div>
-                        <div className="text-sm text-gray-500">
-                          {tarefa.descricao}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {tarefa.talhao}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {new Date(tarefa.data).toLocaleDateString("pt-BR")}<br />
-                      {tarefa.hora}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(tarefa.status)}`}>
-                        {tarefa.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityColor(tarefa.prioridade)}`}>
-                        {tarefa.prioridade}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {tarefa.responsavel}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <button className="text-green-600 hover:text-green-900 mr-3">
-                        ✅
-                      </button>
-                      <button className="text-blue-600 hover:text-blue-900 mr-3">
-                        ✏️
-                      </button>
-                      <button className="text-red-600 hover:text-red-900">
-                        🗑️
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {tarefa.tipo}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {date}<br />
+                        {time}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(tarefa.status)}`}>
+                          {tarefa.status}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getPriorityColor(tarefa.prioridade)}`}>
+                          {tarefa.prioridade}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {tarefa.responsavel || 'Não atribuído'}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                        {tarefa.status !== 'Concluída' && (
+                          <button 
+                            className="text-green-600 hover:text-green-900 mr-3"
+                            onClick={() => handleCompleteTask(tarefa.id)}
+                            disabled={updateTarefaMutation.isPending}
+                          >
+                            ✅
+                          </button>
+                        )}
+                        <button className="text-blue-600 hover:text-blue-900 mr-3">
+                          ✏️
+                        </button>
+                        <button className="text-red-600 hover:text-red-900">
+                          🗑️
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+            {tarefas.length === 0 && (
+              <div className="text-center py-8">
+                <p className="text-gray-500">Nenhuma tarefa encontrada</p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -423,13 +474,17 @@ export default function AgendaPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Talhão
+                  Tipo
                 </label>
                 <select className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500">
-                  <option>Selecione o talhão...</option>
-                  <option>Talhão A1</option>
-                  <option>Talhão B2</option>
-                  <option>Talhão C3</option>
+                  <option>Selecione o tipo...</option>
+                  <option>Plantio</option>
+                  <option>Irrigação</option>
+                  <option>Aplicação</option>
+                  <option>Colheita</option>
+                  <option>Manutenção</option>
+                  <option>Monitoramento</option>
+                  <option>Outros</option>
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-4">

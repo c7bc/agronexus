@@ -4,90 +4,19 @@ import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-
-// Dados simulados
-const climaData = {
-  atual: {
-    temperatura: 24,
-    umidade: 65,
-    precipitacao: 0,
-    vento: 8,
-    pressao: 1013,
-    indiceUV: 7
-  },
-  previsao: [
-    { dia: "Hoje", temp: "22°/30°", condicao: "☀️", precipitacao: 10 },
-    { dia: "Amanhã", temp: "20°/28°", condicao: "⛅", precipitacao: 30 },
-    { dia: "Ter", temp: "18°/25°", condicao: "🌧️", precipitacao: 80 },
-    { dia: "Qua", temp: "19°/26°", condicao: "⛅", precipitacao: 20 },
-    { dia: "Qui", temp: "21°/29°", condicao: "☀️", precipitacao: 5 },
-    { dia: "Sex", temp: "23°/31°", condicao: "☀️", precipitacao: 0 },
-    { dia: "Sáb", temp: "24°/32°", condicao: "☀️", precipitacao: 5 }
-  ]
-};
-
-const irrigacaoData = [
-  {
-    id: 1,
-    talhao: "Talhão 001 - Soja",
-    status: "Ativo",
-    ultimaIrrigacao: "2024-01-15",
-    proximaIrrigacao: "2024-01-18",
-    volumeAplicado: 25,
-    umidadeSolo: 45,
-    recomendacao: "Irrigar em 24h"
-  },
-  {
-    id: 2,
-    talhao: "Talhão 002 - Milho",
-    status: "Programado",
-    ultimaIrrigacao: "2024-01-14",
-    proximaIrrigacao: "2024-01-17",
-    volumeAplicado: 30,
-    umidadeSolo: 38,
-    recomendacao: "Irrigar urgente"
-  },
-  {
-    id: 3,
-    talhao: "Talhão 003 - Feijão",
-    status: "Pausado",
-    ultimaIrrigacao: "2024-01-13",
-    proximaIrrigacao: "2024-01-20",
-    volumeAplicado: 20,
-    umidadeSolo: 52,
-    recomendacao: "Aguardar"
-  }
-];
-
-const alertasClima = [
-  {
-    id: 1,
-    tipo: "Chuva",
-    severidade: "Alta",
-    data: "2024-01-17",
-    descricao: "Previsão de chuva intensa - 80mm",
-    recomendacao: "Suspender pulverizações"
-  },
-  {
-    id: 2,
-    tipo: "Geada",
-    severidade: "Média",
-    data: "2024-01-20",
-    descricao: "Risco de geada - temperatura mínima 2°C",
-    recomendacao: "Proteger culturas sensíveis"
-  },
-  {
-    id: 3,
-    tipo: "Vento",
-    severidade: "Baixa",
-    data: "2024-01-16",
-    descricao: "Ventos fortes - até 45 km/h",
-    recomendacao: "Evitar aplicações aéreas"
-  }
-];
+import { useClimaAtual, usePrevisaoClima, useSistemasIrrigacao, useIrrigacaoStats, useAlertasClimaticos } from "@/lib/hooks";
+import { format, parseISO } from "date-fns";
+import { ptBR } from "date-fns/locale";
 
 export default function ClimaPage() {
   const [activeTab, setActiveTab] = useState("clima");
+
+  // API Hooks
+  const { data: climaAtual, isLoading: isLoadingClima, error: errorClima } = useClimaAtual();
+  const { data: previsaoClima, isLoading: isLoadingPrevisao, error: errorPrevisao } = usePrevisaoClima(7);
+  const { data: sistemasIrrigacao, isLoading: isLoadingSistemas, error: errorSistemas } = useSistemasIrrigacao();
+  const { data: irrigacaoStats, isLoading: isLoadingStats, error: errorStats } = useIrrigacaoStats();
+  const { data: alertasClima, isLoading: isLoadingAlertas, error: errorAlertas } = useAlertasClimaticos();
 
   const getSeverityColor = (severidade: string) => {
     switch (severidade) {
@@ -112,6 +41,78 @@ export default function ClimaPage() {
     if (umidade < 50) return "text-yellow-600";
     return "text-green-600";
   };
+
+  const getWeatherIcon = (condicao: string) => {
+    switch (condicao?.toLowerCase()) {
+      case "ensolarado": case "sol": return "☀️";
+      case "parcialmente nublado": case "nuvens": return "⛅";
+      case "nublado": return "☁️";
+      case "chuvoso": case "chuva": return "🌧️";
+      case "tempestade": return "⛈️";
+      case "neblina": return "🌫️";
+      default: return "🌤️";
+    }
+  };
+
+  const formatDate = (dateString: string) => {
+    try {
+      return format(parseISO(dateString), "dd/MM/yyyy", { locale: ptBR });
+    } catch {
+      return dateString;
+    }
+  };
+
+  const formatDateTime = (dateString: string) => {
+    try {
+      return format(parseISO(dateString), "dd/MM/yyyy HH:mm", { locale: ptBR });
+    } catch {
+      return dateString;
+    }
+  };
+
+  // Loading states
+  if (isLoadingClima || isLoadingPrevisao || isLoadingSistemas || isLoadingStats || isLoadingAlertas) {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">Clima & Irrigação</h1>
+            <p className="text-gray-600">Carregando dados...</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {[1, 2, 3].map((i) => (
+            <Card key={i} className="animate-pulse">
+              <CardContent className="p-6">
+                <div className="h-20 bg-gray-200 rounded"></div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Error states
+  if (errorClima || errorPrevisao || errorSistemas || errorStats || errorAlertas) {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">Clima & Irrigação</h1>
+            <p className="text-red-600">Erro ao carregar dados do clima</p>
+          </div>
+        </div>
+        <Card>
+          <CardContent className="p-6">
+            <p className="text-red-600">
+              Não foi possível carregar os dados. Tente novamente mais tarde.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -177,37 +178,37 @@ export default function ClimaPage() {
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
                   <div className="text-center">
                     <div className="text-3xl font-bold text-green-600">
-                      {climaData.atual.temperatura}°C
+                      {climaAtual?.temperatura || "--"}°C
                     </div>
                     <div className="text-sm text-gray-500">Temperatura</div>
                   </div>
                   <div className="text-center">
                     <div className="text-3xl font-bold text-blue-600">
-                      {climaData.atual.umidade}%
+                      {climaAtual?.umidade || "--"}%
                     </div>
                     <div className="text-sm text-gray-500">Umidade</div>
                   </div>
                   <div className="text-center">
                     <div className="text-3xl font-bold text-gray-600">
-                      {climaData.atual.vento} km/h
+                      {climaAtual?.velocidade_vento || "--"} km/h
                     </div>
                     <div className="text-sm text-gray-500">Vento</div>
                   </div>
                   <div className="text-center">
                     <div className="text-3xl font-bold text-purple-600">
-                      {climaData.atual.pressao} hPa
+                      {climaAtual?.pressao || "--"} hPa
                     </div>
                     <div className="text-sm text-gray-500">Pressão</div>
                   </div>
                   <div className="text-center">
                     <div className="text-3xl font-bold text-orange-600">
-                      {climaData.atual.indiceUV}
+                      {climaAtual?.indice_uv || "--"}
                     </div>
                     <div className="text-sm text-gray-500">Índice UV</div>
                   </div>
                   <div className="text-center">
                     <div className="text-3xl font-bold text-indigo-600">
-                      {climaData.atual.precipitacao} mm
+                      {climaAtual?.precipitacao || "--"} mm
                     </div>
                     <div className="text-sm text-gray-500">Precipitação</div>
                   </div>
@@ -227,11 +228,15 @@ export default function ClimaPage() {
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-gray-600">Última Leitura</span>
-                    <span className="text-sm font-medium">Agora</span>
+                    <span className="text-sm font-medium">
+                      {climaAtual?.data_leitura ? formatDateTime(climaAtual.data_leitura) : "Agora"}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-gray-600">Localização</span>
-                    <span className="text-sm font-medium">Fazenda Central</span>
+                    <span className="text-sm font-medium">
+                      {climaAtual?.localizacao || "Fazenda Central"}
+                    </span>
                   </div>
                   <Button className="w-full mt-4">
                     Calibrar Sensores
@@ -248,20 +253,20 @@ export default function ClimaPage() {
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 md:grid-cols-7 gap-4">
-                {climaData.previsao.map((dia, index) => (
+                {previsaoClima?.map((dia, index) => (
                   <div key={index} className="text-center p-3 rounded-lg bg-gray-50">
                     <div className="font-medium text-sm text-gray-900 mb-2">
-                      {dia.dia}
+                      {formatDate(dia.data)}
                     </div>
-                    <div className="text-2xl mb-2">{dia.condicao}</div>
+                    <div className="text-2xl mb-2">{getWeatherIcon(dia.condicao)}</div>
                     <div className="text-sm font-medium text-gray-700 mb-1">
-                      {dia.temp}
+                      {dia.temperatura_min}° / {dia.temperatura_max}°
                     </div>
                     <div className="text-xs text-blue-600">
-                      {dia.precipitacao}% chuva
+                      {dia.probabilidade_chuva || 0}% chuva
                     </div>
                   </div>
-                ))}
+                )) || []}
               </div>
             </CardContent>
           </Card>
@@ -280,7 +285,9 @@ export default function ClimaPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Sistemas Ativos</p>
-                    <p className="text-2xl font-bold text-gray-900">1</p>
+                    <p className="text-2xl font-bold text-gray-900">
+                      {irrigacaoStats?.sistemas_ativos || 0}
+                    </p>
                   </div>
                 </div>
               </CardContent>
@@ -294,7 +301,9 @@ export default function ClimaPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Programados</p>
-                    <p className="text-2xl font-bold text-gray-900">1</p>
+                    <p className="text-2xl font-bold text-gray-900">
+                      {irrigacaoStats?.sistemas_programados || 0}
+                    </p>
                   </div>
                 </div>
               </CardContent>
@@ -308,7 +317,9 @@ export default function ClimaPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Pausados</p>
-                    <p className="text-2xl font-bold text-gray-900">1</p>
+                    <p className="text-2xl font-bold text-gray-900">
+                      {irrigacaoStats?.sistemas_pausados || 0}
+                    </p>
                   </div>
                 </div>
               </CardContent>
@@ -322,7 +333,9 @@ export default function ClimaPage() {
                   </div>
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Volume Hoje</p>
-                    <p className="text-2xl font-bold text-gray-900">75L</p>
+                    <p className="text-2xl font-bold text-gray-900">
+                      {irrigacaoStats?.volume_total_hoje || 0}L
+                    </p>
                   </div>
                 </div>
               </CardContent>
@@ -371,11 +384,11 @@ export default function ClimaPage() {
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
-                    {irrigacaoData.map((sistema) => (
+                    {sistemasIrrigacao?.map((sistema) => (
                       <tr key={sistema.id} className="hover:bg-gray-50">
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="text-sm font-medium text-gray-900">
-                            {sistema.talhao}
+                            {sistema.nome}
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
@@ -384,21 +397,21 @@ export default function ClimaPage() {
                           </Badge>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <div className={`text-sm font-medium ${getUmidadeColor(sistema.umidadeSolo)}`}>
-                            {sistema.umidadeSolo}%
+                          <div className={`text-sm font-medium ${getUmidadeColor(sistema.umidade_solo_atual || 0)}`}>
+                            {sistema.umidade_solo_atual || "--"}%
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {new Date(sistema.ultimaIrrigacao).toLocaleDateString('pt-BR')}
+                          {sistema.ultima_irrigacao ? formatDate(sistema.ultima_irrigacao) : "Nunca"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {new Date(sistema.proximaIrrigacao).toLocaleDateString('pt-BR')}
+                          {sistema.proxima_irrigacao ? formatDate(sistema.proxima_irrigacao) : "Não programada"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {sistema.volumeAplicado}L
+                          {sistema.volume_aplicado || 0}L
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {sistema.recomendacao}
+                          {sistema.recomendacao || "Sem recomendação"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                           <div className="flex space-x-2">
@@ -414,9 +427,14 @@ export default function ClimaPage() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    )) || []}
                   </tbody>
                 </table>
+                {(!sistemasIrrigacao || sistemasIrrigacao.length === 0) && (
+                  <div className="text-center py-8 text-gray-500">
+                    Nenhum sistema de irrigação cadastrado
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -432,7 +450,7 @@ export default function ClimaPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {alertasClima.map((alerta) => (
+                {alertasClima?.map((alerta) => (
                   <div
                     key={alerta.id}
                     className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50"
@@ -447,7 +465,7 @@ export default function ClimaPage() {
                             {alerta.tipo}
                           </span>
                           <span className="text-sm text-gray-500">
-                            {new Date(alerta.data).toLocaleDateString('pt-BR')}
+                            {formatDateTime(alerta.data_alerta || alerta.data_inicio)}
                           </span>
                         </div>
                         <p className="text-sm text-gray-700 mb-2">
@@ -467,7 +485,12 @@ export default function ClimaPage() {
                       </div>
                     </div>
                   </div>
-                ))}
+                )) || []}
+                {(!alertasClima || alertasClima.length === 0) && (
+                  <div className="text-center py-8 text-gray-500">
+                    Nenhum alerta climático ativo
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

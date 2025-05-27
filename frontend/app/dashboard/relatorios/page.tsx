@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api-client";
+import { isOffline, getOfflineData, setOfflineData } from "@/lib/pwa";
 
 // Dados simulados para relatórios
 const kpis = {
@@ -100,6 +103,54 @@ const custosPorCategoria = [
 export default function RelatoriosPage() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [periodoSelecionado, setPeriodoSelecionado] = useState("2024");
+
+  // Queries para dados reais
+  const { data: dashboardData, isLoading: dashboardLoading, error: dashboardError } = useQuery({
+    queryKey: ['dashboard-analytics', periodoSelecionado],
+    queryFn: () => apiClient.get<{kpis: typeof kpis}>(`/analytics/dashboard?periodo=${periodoSelecionado}`),
+    staleTime: 1000 * 60 * 5, // 5 minutos
+    enabled: !isOffline()
+  });
+
+  const { data: relatoriosData, isLoading: relatoriosLoading } = useQuery({
+    queryKey: ['relatorios-list'],
+    queryFn: () => apiClient.get<{relatorios: typeof relatoriosDisponiveis}>('/relatorios'),
+    staleTime: 1000 * 60 * 10, // 10 minutos
+    enabled: !isOffline()
+  });
+
+  // Dados offline como fallback
+  const [offlineData, setOfflineDataState] = useState({
+    kpis: kpis,
+    relatorios: relatoriosDisponiveis
+  });
+
+  useEffect(() => {
+    if (isOffline()) {
+      // Carregar dados offline salvos
+      const savedData = getOfflineData('relatorios_data');
+      if (savedData) {
+        setOfflineDataState(savedData);
+      }
+    } else if (dashboardData || relatoriosData) {
+      // Salvar dados atualizados para uso offline
+      const dataToSave = {
+        kpis: dashboardData?.kpis || kpis,
+        relatorios: relatoriosData?.relatorios || relatoriosDisponiveis
+      };
+      setOfflineData('relatorios_data', dataToSave);
+      setOfflineDataState(dataToSave);
+    }
+  }, [dashboardData, relatoriosData]);
+
+  // Usar dados da API ou fallback para dados simulados
+  const currentKpis = dashboardData?.kpis || offlineData.kpis;
+  const currentRelatorios = relatoriosData?.relatorios || offlineData.relatorios;
+
+  // Mostrar loading apenas quando necessário
+  if (dashboardLoading && !isOffline()) {
+    return <div className="p-8">Carregando dados...</div>;
+  }
 
   const getStatusColor = (status: string) => {
     switch (status) {

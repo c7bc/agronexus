@@ -1,9 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useProfile, useUpdateProfile } from "@/lib/hooks";
+import { useAuthStore } from "@/lib/store";
+import { isOffline, setOfflineData, getOfflineData } from "@/lib/pwa";
+
+// Configuração de desenvolvimento
+const inDevelopment = true;
 
 // Dados simulados do usuário
 const usuario = {
@@ -96,6 +103,61 @@ const planos = [
 export default function ConfiguracoesPage() {
   const [activeTab, setActiveTab] = useState("perfil");
   const [notificacoes, setNotificacoes] = useState(configuracaoNotificacoes);
+  const [formData, setFormData] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    farm_name: "",
+    farm_address: "",
+    farm_area: 0
+  });
+  const [loading, setLoading] = useState(false);
+
+  // Hooks para API
+  const { data: profileData, isLoading: isProfileLoading, error: profileError } = useProfile();
+  const updateProfileMutation = useUpdateProfile();
+  const { user } = useAuthStore();
+
+  // Carregar dados do perfil
+  useEffect(() => {
+    if (profileData?.user) {
+      setFormData({
+        name: profileData.user.name || "",
+        email: profileData.user.email || "",
+        phone: profileData.user.phone || "",
+        farm_name: profileData.user.farm_name || "",
+        farm_address: profileData.user.farm_address || "",
+        farm_area: profileData.user.farm_area || 0
+      });
+    } else if (isOffline()) {
+      // Carregar dados offline
+      const offlineProfile = getOfflineData('user_profile');
+      if (offlineProfile) {
+        setFormData(offlineProfile);
+      }
+    }
+  }, [profileData]);
+
+  const handleSaveProfile = async () => {
+    setLoading(true);
+    try {
+      if (isOffline()) {
+        // Salvar offline para sincronização posterior
+        setOfflineData('pending_profile_update', formData);
+        setOfflineData('user_profile', formData);
+        alert("Perfil salvo offline. Será sincronizado quando conectado.");
+      } else {
+        // Salvar via backend
+        await updateProfileMutation.mutateAsync(formData);
+        alert("Perfil atualizado com sucesso!");
+      }
+    } catch (error) {
+      console.error("Erro ao salvar perfil:", error);
+      alert("Erro ao salvar perfil. Tente novamente.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleNotificacaoChange = (tipo: string, canal: string, valor: boolean) => {
     setNotificacoes(prev => ({
