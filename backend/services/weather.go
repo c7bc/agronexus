@@ -327,7 +327,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	}
 
@@ -343,7 +342,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	} else if temp > 32.0 {
 		dataFim := now.Add(6 * time.Hour)
@@ -356,7 +354,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	}
 
@@ -372,7 +369,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	} else if vento > 25.0 {
 		dataFim := now.Add(4 * time.Hour)
@@ -385,7 +381,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	}
 
@@ -406,7 +401,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	}
 
@@ -422,7 +416,6 @@ func (w *WeatherService) AnalyzeWeatherAlerts(userID uuid.UUID, dados *models.Da
 			DataInicio: now,
 			DataFim:    &dataFim,
 			Ativo:      true,
-			Automatico: true,
 		})
 	}
 

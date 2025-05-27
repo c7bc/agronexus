@@ -215,7 +215,7 @@ func getTasksSummary(userID string) gin.H {
 	// Tarefas atrasadas
 	var tarefasAtrasadas int64
 	db.Model(&models.Tarefa{}).
-		Where("user_id = ? AND data_conclusao_prev < ? AND status NOT IN (?, ?, ?, ?)",
+		Where("user_id = ? AND data_prevista < ? AND status NOT IN (?, ?, ?, ?)",
 			userID, time.Now(), "Concluído", "Concluída", "Cancelado", "Cancelada").
 		Count(&tarefasAtrasadas)
 
@@ -272,7 +272,7 @@ func getActiveAlerts(userID string) []gin.H {
 
 	// Alertas de tarefas atrasadas
 	var tarefasAtrasadas []models.Tarefa
-	db.Where("user_id = ? AND data_conclusao_prev < ? AND status NOT IN (?, ?, ?, ?)",
+	db.Where("user_id = ? AND data_prevista < ? AND status NOT IN (?, ?, ?, ?)",
 		userID, time.Now(), "Concluído", "Concluída", "Cancelado", "Cancelada").
 		Find(&tarefasAtrasadas)
 
@@ -282,7 +282,7 @@ func getActiveAlerts(userID string) []gin.H {
 			"prioridade": tarefa.Prioridade, // Usar prioridade da tarefa
 			"titulo":     "Tarefa Atrasada",
 			"mensagem":   fmt.Sprintf("Tarefa '%s' está atrasada", tarefa.Titulo),
-			"data":       tarefa.DataConclusaoPrev,
+			"data":       tarefa.DataPrevista,
 			"tarefa_id":  tarefa.ID,
 		})
 	}
@@ -391,20 +391,20 @@ func getProductivitySummary(userID string, dataInicio, dataFim time.Time) gin.H 
 
 	// Esta query assume que 'models.Colheita' ou similar existe e está ligada a 'models.Talhao'
 	// e tem 'quantidade_colhida' e 'data_colheita'.
-	// Se a produção é registrada de outra forma (ex: em MovimentacaoHistorico), ajuste a query.
-	// Exemplo com MovimentacaoHistorico (como no código original):
+	// Se a produção é registrada de outra forma (ex: em Movimentacao), ajuste a query.
+	// Exemplo com Movimentacao (como no código original):
 	db.Raw(`
         SELECT 
             t.id as talhao_id,
             t.nome as talhao_nome,
             t.cultura,
             t.area,
-            COALESCE(SUM(mh.quantidade_colhida), 0) as producao,
-            CASE WHEN t.area > 0 THEN COALESCE(SUM(mh.quantidade_colhida), 0) / t.area ELSE 0 END as produtividade
+            COALESCE(SUM(m.quantidade), 0) as producao,
+            CASE WHEN t.area > 0 THEN COALESCE(SUM(m.quantidade), 0) / t.area ELSE 0 END as produtividade
         FROM talhoes t
-        LEFT JOIN movimentacao_historicos mh ON t.id = mh.talhao_id 
-            AND mh.tipo_movimentacao = 'colheita'
-            AND mh.data_movimentacao BETWEEN ? AND ?
+        LEFT JOIN movimentacoes m ON t.id = m.talhao_id 
+            AND m.tipo = 'Saída'
+            AND m.data_movimento BETWEEN ? AND ?
         WHERE t.user_id = ? AND t.ativo = true
         GROUP BY t.id, t.nome, t.cultura, t.area
         ORDER BY produtividade DESC
@@ -472,18 +472,18 @@ func getInventorySummary(userID string) gin.H {
 
 	// Itens sem movimentação (últimos 30 dias)
 	var itensSemMovimentacaoCount int64
-	// Esta query assume que 'models.MovimentacaoEstoque' existe e tem 'item_id' e 'data_movimentacao'
+	// Esta query assume que 'models.Movimentacao' existe e tem 'estoque_item_id' e 'data_movimento'
 	// Se a tabela de movimentação for diferente, ajuste.
-	// Exemplo com 'movimentacao_estoques' (como no código original, mas precisa de item_id):
-	// Se 'movimentacao_estoques' não tem item_id direto, a query precisa ser mais complexa
+	// Exemplo com 'movimentacoes' (como no código original, mas precisa de estoque_item_id):
+	// Se 'movimentacoes' não tem estoque_item_id direto, a query precisa ser mais complexa
 	// ou a modelagem de movimentação precisa ser revisada.
 	// Por ora, vamos assumir que a query original está conceitualmente correta,
-	// mas pode precisar de ajustes dependendo da estrutura real de 'movimentacao_estoques'.
+	// mas pode precisar de ajustes dependendo da estrutura real de 'movimentacoes'.
 	db.Raw(`
         SELECT COUNT(DISTINCT ei.id)
         FROM estoque_itens ei
-        LEFT JOIN movimentacao_estoques me ON ei.id = me.item_id AND me.data_movimentacao >= ?
-        WHERE ei.user_id = ? AND me.id IS NULL 
+        LEFT JOIN movimentacoes m ON ei.id = m.estoque_item_id AND m.data_movimento >= ?
+        WHERE ei.user_id = ? AND m.id IS NULL 
     `, time.Now().AddDate(0, 0, -30), userID).Scan(&itensSemMovimentacaoCount)
 
 	// Categorias mais utilizadas (baseado na quantidade de itens por categoria)
@@ -535,7 +535,7 @@ func getHarvestProgress(userID string) gin.H {
 	// Esta query é complexa e depende de como 'data_plantio', 'produtividade_esperada'
 	// e 'colheitas' são armazenados.
 	// O exemplo abaixo é uma simplificação e pode precisar de muitos ajustes.
-	// Assumindo que 'movimentacao_historicos' com tipo 'colheita' guarda 'area_trabalhada' e 'quantidade_colhida'.
+	// Assumindo que 'movimentacoes' com tipo 'Saída' guarda a produção.
 	// E 'talhoes' tem 'data_plantio' e 'produtividade_esperada'.
 	db.Raw(`
         SELECT 
@@ -543,16 +543,16 @@ func getHarvestProgress(userID string) gin.H {
             t.nome,
             t.cultura,
             t.area,
-            COALESCE(SUM(CASE WHEN mh.tipo_movimentacao = 'colheita' THEN mh.area_trabalhada ELSE 0 END), 0) as area_colhida,
+            COALESCE(SUM(CASE WHEN m.tipo = 'Saída' THEN m.quantidade ELSE 0 END), 0) / NULLIF(t.area, 0) as area_colhida,
             (t.produtividade_esperada * t.area) as producao_estimada,
-            COALESCE(SUM(CASE WHEN mh.tipo_movimentacao = 'colheita' THEN mh.quantidade_colhida ELSE 0 END), 0) as producao_realizada,
+            COALESCE(SUM(CASE WHEN m.tipo = 'Saída' THEN m.quantidade ELSE 0 END), 0) as producao_realizada,
             CASE 
-                WHEN t.area > 0 THEN (COALESCE(SUM(CASE WHEN mh.tipo_movimentacao = 'colheita' THEN mh.area_trabalhada ELSE 0 END), 0) / t.area) * 100 
+                WHEN t.area > 0 THEN (COALESCE(SUM(CASE WHEN m.tipo = 'Saída' THEN m.quantidade ELSE 0 END), 0) / t.area) * 100 
                 ELSE 0 
             END as progresso_colheita_perc
         FROM talhoes t
-        LEFT JOIN movimentacao_historicos mh ON t.id = mh.talhao_id 
-            AND mh.data_movimentacao >= t.data_plantio -- Considera colheitas após o plantio da safra
+        LEFT JOIN movimentacoes m ON t.id = m.talhao_id 
+            AND m.data_movimento >= t.data_plantio -- Considera colheitas após o plantio da safra
         WHERE t.user_id = ? AND t.ativo = true AND t.data_plantio >= ? 
         GROUP BY t.id, t.nome, t.cultura, t.area, t.produtividade_esperada, t.data_plantio
         ORDER BY progresso_colheita_perc DESC
@@ -657,7 +657,7 @@ func getWeatherAlertsFromDatabase(userID string) []gin.H {
 		resultadoAlertas = append(resultadoAlertas, gin.H{
 			"tipo":       "climatico_registrado",
 			"prioridade": alerta.Severidade, // Assumindo que AlertaClimatico tem Severidade
-			"titulo":     alerta.TipoAlerta, // Assumindo que AlertaClimatico tem TipoAlerta
+			"titulo":     alerta.Tipo,       // Corrigido de TipoAlerta para Tipo
 			"mensagem":   alerta.Descricao,
 			"data":       alerta.CreatedAt,
 			"alerta_id":  alerta.ID,
@@ -749,12 +749,12 @@ func getMonthlyProductionEvolution(userID string, meses int) []gin.H {
 		fimMes := inicioMes.AddDate(0, 1, 0).Add(-time.Nanosecond)
 
 		var producaoMes decimal.Decimal
-		// Assumindo que 'movimentacao_historicos' com tipo 'colheita' registra a produção
-		db.Model(&models.MovimentacaoHistorico{}).
-			Joins("JOIN talhoes t ON t.id = movimentacao_historicos.talhao_id"). // Precisa do JOIN para filtrar por user_id do talhão
-			Where("t.user_id = ? AND movimentacao_historicos.tipo_movimentacao = ? AND movimentacao_historicos.data_movimentacao BETWEEN ? AND ?",
-				userID, "colheita", inicioMes, fimMes).
-			Select("COALESCE(SUM(movimentacao_historicos.quantidade_colhida), 0)").
+		// Assumindo que 'movimentacoes' com tipo 'Saída' registra a produção
+		db.Model(&models.Movimentacao{}).
+			Joins("JOIN talhoes t ON t.id = movimentacoes.talhao_id"). // Precisa do JOIN para filtrar por user_id do talhão
+			Where("t.user_id = ? AND movimentacoes.tipo = ? AND movimentacoes.data_movimento BETWEEN ? AND ?",
+				userID, "Saída", inicioMes, fimMes).
+			Select("COALESCE(SUM(movimentacoes.quantidade), 0)").
 			Scan(&producaoMes)
 
 		evolucao = append(evolucao, gin.H{
@@ -780,12 +780,12 @@ func getProductivityComparison(userID string, dataInicioAtual, dataFimAtual time
 	var producaoAtual, areaColhidaAtual decimal.Decimal
 	db.Raw(`
         SELECT 
-            COALESCE(SUM(mh.quantidade_colhida), 0) as producao,
-            COALESCE(SUM(mh.area_trabalhada), 0) as area
-        FROM movimentacao_historicos mh
-        JOIN talhoes t ON mh.talhao_id = t.id
-        WHERE t.user_id = ? AND mh.tipo_movimentacao = 'colheita'
-        AND mh.data_movimentacao BETWEEN ? AND ?
+            COALESCE(SUM(m.quantidade), 0) as producao,
+            COALESCE(COUNT(DISTINCT m.talhao_id), 0) as area
+        FROM movimentacoes m
+        JOIN talhoes t ON m.talhao_id = t.id
+        WHERE t.user_id = ? AND m.tipo = 'Saída'
+        AND m.data_movimento BETWEEN ? AND ?
     `, userID, dataInicioAtual, dataFimAtual).Row().Scan(&producaoAtual, &areaColhidaAtual)
 
 	var produtividadeAtual decimal.Decimal
@@ -797,12 +797,12 @@ func getProductivityComparison(userID string, dataInicioAtual, dataFimAtual time
 	var producaoAnterior, areaColhidaAnterior decimal.Decimal
 	db.Raw(`
         SELECT 
-            COALESCE(SUM(mh.quantidade_colhida), 0) as producao,
-            COALESCE(SUM(mh.area_trabalhada), 0) as area
-        FROM movimentacao_historicos mh
-        JOIN talhoes t ON mh.talhao_id = t.id
-        WHERE t.user_id = ? AND mh.tipo_movimentacao = 'colheita'
-        AND mh.data_movimentacao BETWEEN ? AND ?
+            COALESCE(SUM(m.quantidade), 0) as producao,
+            COALESCE(COUNT(DISTINCT m.talhao_id), 0) as area
+        FROM movimentacoes m
+        JOIN talhoes t ON m.talhao_id = t.id
+        WHERE t.user_id = ? AND m.tipo = 'Saída'
+        AND m.data_movimento BETWEEN ? AND ?
     `, userID, dataInicioAnterior, dataFimAnterior).Row().Scan(&producaoAnterior, &areaColhidaAnterior)
 
 	var produtividadeAnterior decimal.Decimal

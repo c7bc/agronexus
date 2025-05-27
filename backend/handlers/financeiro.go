@@ -497,10 +497,17 @@ func GetOrcamentos(c *gin.Context) {
 		return
 	}
 
-	// Calcular execução para cada orçamento
-	for i := range orcamentos {
-		orcamento := &orcamentos[i]
+	// Estrutura para retornar orçamentos com dados calculados
+	type OrcamentoResponse struct {
+		models.Orcamento
+		ValorGasto         decimal.Decimal `json:"valor_gasto"`
+		PercentualExecucao decimal.Decimal `json:"percentual_execucao"`
+	}
 
+	var orcamentosResponse []OrcamentoResponse
+
+	// Calcular execução para cada orçamento
+	for _, orcamento := range orcamentos {
 		// Buscar gastos no período do orçamento
 		var gastosPeriodo decimal.Decimal
 		db.Model(&models.FinanceiroTransacao{}).
@@ -524,12 +531,20 @@ func GetOrcamentos(c *gin.Context) {
 			orcamento.Status = "normal"
 		}
 
-		// Adicionar informações calculadas (não salvar no banco)
-		orcamento.ValorGasto = gastosPeriodo
-		orcamento.PercentualExecucao = percentualExecucao
+		// Atualizar status no banco
+		db.Model(&orcamento).Update("status", orcamento.Status)
+
+		// Criar resposta com informações calculadas
+		orcamentoResponse := OrcamentoResponse{
+			Orcamento:          orcamento,
+			ValorGasto:         gastosPeriodo,
+			PercentualExecucao: percentualExecucao,
+		}
+
+		orcamentosResponse = append(orcamentosResponse, orcamentoResponse)
 	}
 
-	c.JSON(http.StatusOK, orcamentos)
+	c.JSON(http.StatusOK, orcamentosResponse)
 }
 
 // GetAnalyticsFinanceiro retorna análise financeira para dashboard
@@ -546,7 +561,19 @@ func GetAnalyticsFinanceiro(c *gin.Context) {
 	dataInicio := time.Now().AddDate(0, 0, -dias)
 	dataFim := time.Now()
 
-	analytics := utils.CalculateFinancialAnalytics(userID, dataInicio, dataFim)
+	// Buscar receitas do período
+	db := database.GetDB()
+	var receitas []models.FinanceiroTransacao
+	db.Where("user_id = ? AND tipo = ? AND data_transacao BETWEEN ? AND ?",
+		userID, "receita", dataInicio, dataFim).Find(&receitas)
+
+	// Buscar despesas do período
+	var despesas []models.FinanceiroTransacao
+	db.Where("user_id = ? AND tipo = ? AND data_transacao BETWEEN ? AND ?",
+		userID, "despesa", dataInicio, dataFim).Find(&despesas)
+
+	// Calcular analytics com os dados corretos
+	analytics := utils.CalculateFinancialAnalytics(receitas, despesas, dataInicio, dataFim)
 
 	c.JSON(http.StatusOK, analytics)
 }
@@ -611,15 +638,15 @@ func getFluxoCaixaDiario(db *gorm.DB, userID, dataInicio, dataFim string) []gin.
 	var resultado []gin.H
 
 	rows, err := db.Raw(`
-		SELECT 
-			DATE(data_vencimento) as data,
-			COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
-			COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
-		FROM financeiro_transacoes 
-		WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
-		GROUP BY DATE(data_vencimento)
-		ORDER BY data
-	`, userID, dataInicio, dataFim).Rows()
+        SELECT 
+            DATE(data_vencimento) as data,
+            COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
+            COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
+        FROM financeiro_transacoes 
+        WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
+        GROUP BY DATE(data_vencimento)
+        ORDER BY data
+    `, userID, dataInicio, dataFim).Rows()
 
 	if err != nil {
 		return resultado
@@ -645,15 +672,15 @@ func getFluxoCaixaSemanal(db *gorm.DB, userID, dataInicio, dataFim string) []gin
 	var resultado []gin.H
 
 	rows, err := db.Raw(`
-		SELECT 
-			CONCAT(YEAR(data_vencimento), '-W', LPAD(WEEK(data_vencimento), 2, '0')) as semana,
-			COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
-			COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
-		FROM financeiro_transacoes 
-		WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
-		GROUP BY YEAR(data_vencimento), WEEK(data_vencimento)
-		ORDER BY semana
-	`, userID, dataInicio, dataFim).Rows()
+        SELECT 
+            CONCAT(YEAR(data_vencimento), '-W', LPAD(WEEK(data_vencimento), 2, '0')) as semana,
+            COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
+            COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
+        FROM financeiro_transacoes 
+        WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
+        GROUP BY YEAR(data_vencimento), WEEK(data_vencimento)
+        ORDER BY semana
+    `, userID, dataInicio, dataFim).Rows()
 
 	if err != nil {
 		return resultado
@@ -679,15 +706,15 @@ func getFluxoCaixaMensal(db *gorm.DB, userID, dataInicio, dataFim string) []gin.
 	var resultado []gin.H
 
 	rows, err := db.Raw(`
-		SELECT 
-			CONCAT(YEAR(data_vencimento), '-', LPAD(MONTH(data_vencimento), 2, '0')) as mes,
-			COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
-			COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
-		FROM financeiro_transacoes 
-		WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
-		GROUP BY YEAR(data_vencimento), MONTH(data_vencimento)
-		ORDER BY mes
-	`, userID, dataInicio, dataFim).Rows()
+        SELECT 
+            CONCAT(YEAR(data_vencimento), '-', LPAD(MONTH(data_vencimento), 2, '0')) as mes,
+            COALESCE(SUM(CASE WHEN tipo = 'receita' THEN valor ELSE 0 END), 0) as receitas,
+            COALESCE(SUM(CASE WHEN tipo = 'despesa' THEN valor ELSE 0 END), 0) as despesas
+        FROM financeiro_transacoes 
+        WHERE user_id = ? AND data_vencimento BETWEEN ? AND ?
+        GROUP BY YEAR(data_vencimento), MONTH(data_vencimento)
+        ORDER BY mes
+    `, userID, dataInicio, dataFim).Rows()
 
 	if err != nil {
 		return resultado

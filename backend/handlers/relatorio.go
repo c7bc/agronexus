@@ -4,14 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort" // Adicionado para ordenação
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"agronexus-backend/database"
 	"agronexus-backend/models"
-	"agronexus-backend/utils" // Certifique-se que este import existe
+	"agronexus-backend/utils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -25,12 +25,12 @@ type RelatorioRequest struct {
 	Tipo       string                 `json:"tipo" binding:"required,oneof=geral producao estoque financeiro tarefas clima sustentabilidade"`
 	Descricao  string                 `json:"descricao" binding:"max=500"`
 	Periodo    string                 `json:"periodo" binding:"required,oneof=diario semanal mensal trimestral anual personalizado"`
-	Formato    string                 `json:"formato" binding:"omitempty,oneof=JSON PDF Excel CSV"` // JSON como padrão se não especificado
+	Formato    string                 `json:"formato" binding:"omitempty,oneof=JSON PDF Excel CSV"`
 	DataInicio *time.Time             `json:"data_inicio"`
 	DataFim    *time.Time             `json:"data_fim"`
-	Parametros map[string]interface{} `json:"parametros"` // Para filtros específicos do relatório
+	Parametros map[string]interface{} `json:"parametros"`
 	Automatico bool                   `json:"automatico"`
-	Frequencia string                 `json:"frequencia" binding:"omitempty,oneof=diaria semanal mensal"` // Se automatico = true
+	Frequencia string                 `json:"frequencia" binding:"omitempty,oneof=diaria semanal mensal"`
 }
 
 // UpdateRelatorioRequest represents the request for updating reports
@@ -47,10 +47,10 @@ type UpdateRelatorioRequest struct {
 type KPIRequest struct {
 	Nome       string    `json:"nome" binding:"required,min=2,max=100"`
 	Categoria  string    `json:"categoria" binding:"required,min=2,max=50"`
-	Valor      string    `json:"valor" binding:"required"` // Usar string para decimal
+	Valor      string    `json:"valor" binding:"required"`
 	Unidade    string    `json:"unidade" binding:"required,max=20"`
-	Meta       *string   `json:"meta"`     // Usar string para decimal, opcional
-	Variacao   *string   `json:"variacao"` // Usar string para decimal, opcional
+	Meta       *string   `json:"meta"`
+	Variacao   *string   `json:"variacao"`
 	Periodo    string    `json:"periodo" binding:"required,oneof=diario semanal mensal trimestral anual safra atual ultimo_mes ultimos_30_dias"`
 	DataInicio time.Time `json:"data_inicio" binding:"required"`
 	DataFim    time.Time `json:"data_fim" binding:"required"`
@@ -65,7 +65,7 @@ func GetRelatorios(c *gin.Context) {
 
 	tipo := c.Query("tipo")
 	status := c.Query("status")
-	periodoQuery := c.Query("periodo") // Renomeado para evitar conflito com var local
+	periodoQuery := c.Query("periodo")
 	automatico := c.Query("automatico")
 	search := c.Query("search")
 
@@ -90,7 +90,7 @@ func GetRelatorios(c *gin.Context) {
 		query = query.Where("status = ?", status)
 	}
 	if periodoQuery != "" {
-		query = query.Where("periodo = ?", periodoQuery) // Usando periodoQuery
+		query = query.Where("periodo = ?", periodoQuery)
 	}
 	if automatico != "" {
 		autoBool, err := strconv.ParseBool(automatico)
@@ -151,7 +151,6 @@ func GetRelatorio(c *gin.Context) {
 		return
 	}
 
-	// O campo ConteudoGerado já deve ser carregado se for json.RawMessage
 	c.JSON(http.StatusOK, relatorio)
 }
 
@@ -187,7 +186,7 @@ func CreateRelatorio(c *gin.Context) {
 	}
 
 	dataInicio, dataFim := calculatePeriodDates(req.Periodo, req.DataInicio, req.DataFim)
-	formatoRelatorio := "JSON" // Padrão
+	formatoRelatorio := "JSON"
 	if req.Formato != "" {
 		formatoRelatorio = req.Formato
 	}
@@ -200,16 +199,16 @@ func CreateRelatorio(c *gin.Context) {
 		Nome:           strings.TrimSpace(req.Nome),
 		Tipo:           req.Tipo,
 		Descricao:      req.Descricao,
-		Periodo:        req.Periodo, // Armazena o tipo de período (mensal, anual, etc.)
+		Periodo:        req.Periodo,
 		Formato:        formatoRelatorio,
 		PeriodoInicio:  dataInicio,
 		PeriodoFim:     dataFim,
-		Status:         "Agendado", // Inicia como agendado
-		DataGeracao:    time.Now(), // Data de criação do registro
+		Status:         "Agendado",
+		DataGeracao:    time.Now(),
 		Parametros:     string(parametrosJSON),
 		Automatico:     req.Automatico,
 		Frequencia:     req.Frequencia,
-		ConteudoGerado: json.RawMessage("{}"), // Inicializa com JSON vazio
+		ConteudoGerado: json.RawMessage("{}"),
 	}
 
 	if err := db.Create(&relatorio).Error; err != nil {
@@ -217,8 +216,7 @@ func CreateRelatorio(c *gin.Context) {
 		return
 	}
 
-	// Iniciar geração do relatório em uma goroutine
-	go generateReportContent(&relatorio) // Passa o ponteiro para que as atualizações reflitam
+	go generateReportContent(&relatorio)
 
 	database.LogActivity(userUUID, "CREATE", "relatorio", &relatorio.ID, fmt.Sprintf("Relatório '%s' agendado para geração.", relatorio.Nome), c.ClientIP(), c.GetHeader("User-Agent"))
 	c.JSON(http.StatusAccepted, gin.H{"message": "Relatório agendado para geração", "relatorio": relatorio})
@@ -257,10 +255,7 @@ func UpdateRelatorio(c *gin.Context) {
 	}
 	if req.Periodo != nil && *req.Periodo != relatorio.Periodo {
 		updateMap["periodo"] = *req.Periodo
-		// Recalcular datas se o período mudar e não for personalizado
 		if *req.Periodo != "personalizado" {
-			// Assume que DataInicio e DataFim não são fornecidos na atualização se o período não for personalizado
-			// Se fossem, a lógica de calculatePeriodDates precisaria ser mais complexa aqui
 			newInicio, newFim := calculatePeriodDates(*req.Periodo, nil, nil)
 			updateMap["periodo_inicio"] = newInicio
 			updateMap["periodo_fim"] = newFim
@@ -297,11 +292,10 @@ func UpdateRelatorio(c *gin.Context) {
 		if reGenerateContent {
 			updateMapStatus := map[string]interface{}{"status": "Agendado", "conteudo_gerado": json.RawMessage("{}")}
 			db.Model(&relatorio).Updates(updateMapStatus)
-			go generateReportContent(&relatorio) // Re-gerar conteúdo
+			go generateReportContent(&relatorio)
 		}
 	}
 
-	// Re-fetch para retornar o objeto atualizado
 	db.First(&relatorio, "id = ?", relatorioID)
 	c.JSON(http.StatusOK, gin.H{"message": "Relatório atualizado com sucesso", "relatorio": relatorio})
 }
@@ -361,28 +355,24 @@ func GetKPIs(c *gin.Context) {
 	}
 
 	var kpis []models.KPI
-	// Se não houver KPIs e nenhum filtro específico for aplicado, tentar gerar automaticamente.
 	if total == 0 && categoria == "" && periodo == "" {
 		generatedKPIs, err := gerarKPIsAutomaticos(userID)
 		if err != nil {
 			fmt.Printf("Erro ao gerar KPIs automáticos: %v\n", err)
-			// Não retorna erro para o cliente, apenas loga e continua com lista vazia se falhar
 		} else {
-			// Tentar salvar os KPIs gerados (opcional, ou apenas retornar)
 			for i := range generatedKPIs {
-				// Evitar erro de constraint se já existir (improvável aqui, mas boa prática)
 				db.FirstOrCreate(&generatedKPIs[i], models.KPI{UserID: generatedKPIs[i].UserID, Nome: generatedKPIs[i].Nome, Periodo: generatedKPIs[i].Periodo})
 			}
-			// Re-contar e re-buscar após geração e salvamento
-			if err := query.Model(&models.KPI{}).Count(&total).Error; err != nil { /* ... */
+			if err := query.Model(&models.KPI{}).Count(&total).Error; err != nil {
+				// Handle error
 			}
-			if err := query.Order("data_calculo DESC").Offset(offset).Limit(limit).Find(&kpis).Error; err != nil {
+			if err := query.Order("created_at DESC").Offset(offset).Limit(limit).Find(&kpis).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar KPIs após geração"})
 				return
 			}
 		}
-	} else { // Se já existem KPIs ou filtros são aplicados, busca do banco com paginação
-		if err := query.Order("data_calculo DESC").Offset(offset).Limit(limit).Find(&kpis).Error; err != nil {
+	} else {
+		if err := query.Order("created_at DESC").Offset(offset).Limit(limit).Find(&kpis).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar KPIs"})
 			return
 		}
@@ -426,41 +416,41 @@ func CreateKPI(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Valor do KPI inválido"})
 		return
 	}
-	var metaDec decimal.NullDecimal
+
+	var metaDec decimal.Decimal
 	if req.Meta != nil && *req.Meta != "" {
 		m, err := decimal.NewFromString(*req.Meta)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Valor da Meta inválido"})
 			return
 		}
-		metaDec = decimal.NewNullDecimal(m)
+		metaDec = m
 	}
-	var variacaoDec decimal.NullDecimal
+
+	var variacaoDec decimal.Decimal
 	if req.Variacao != nil && *req.Variacao != "" {
 		v, err := decimal.NewFromString(*req.Variacao)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Valor da Variação inválido"})
 			return
 		}
-		variacaoDec = decimal.NewNullDecimal(v)
+		variacaoDec = v
 	}
 
 	kpi := models.KPI{
-		BaseModel:   models.BaseModel{ID: uuid.New()},
-		UserID:      userUUID,
-		Nome:        req.Nome,
-		Categoria:   req.Categoria,
-		Valor:       valorDec,
-		Unidade:     req.Unidade,
-		Meta:        metaDec,
-		Variacao:    variacaoDec,
-		Periodo:     req.Periodo,
-		DataInicio:  req.DataInicio,
-		DataFim:     req.DataFim,
-		DataCalculo: time.Now(),
-		Descricao:   req.Descricao,
-		Tendencia:   req.Tendencia,
-		FonteDados:  "Manual",
+		BaseModel:  models.BaseModel{ID: uuid.New()},
+		UserID:     userUUID,
+		Nome:       req.Nome,
+		Categoria:  req.Categoria,
+		Valor:      valorDec,
+		Unidade:    req.Unidade,
+		Meta:       metaDec,
+		Variacao:   variacaoDec,
+		Periodo:    req.Periodo,
+		DataInicio: req.DataInicio,
+		DataFim:    req.DataFim,
+		Descricao:  req.Descricao,
+		Tendencia:  req.Tendencia,
 	}
 
 	if err := db.Create(&kpi).Error; err != nil {
@@ -471,13 +461,9 @@ func CreateKPI(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"message": "KPI criado com sucesso", "kpi": kpi})
 }
 
-// ... (UpdateKPI e DeleteKPI podem ser implementados de forma similar, convertendo strings para decimal)
-
-// --- Funções Auxiliares e de Geração ---
-
 // calculatePeriodDates calcula datas de início e fim com base no período string
 func calculatePeriodDates(periodo string, customDataInicio, customDataFim *time.Time) (time.Time, time.Time) {
-	now := time.Now().In(time.Local) // Usar o local da hora atual
+	now := time.Now().In(time.Local)
 	var inicio, fim time.Time
 
 	switch periodo {
@@ -486,7 +472,6 @@ func calculatePeriodDates(periodo string, customDataInicio, customDataFim *time.
 		fim = inicio.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	case "semanal":
 		weekday := now.Weekday()
-		// Domingo é 0, Sábado é 6. Queremos que a semana comece na Segunda (1)
 		offset := int(time.Monday - weekday)
 		if offset > 0 {
 			offset -= 7
@@ -508,11 +493,10 @@ func calculatePeriodDates(periodo string, customDataInicio, customDataFim *time.
 			inicio = *customDataInicio
 			fim = *customDataFim
 		} else {
-			// Fallback para mensal se datas personalizadas não forem fornecidas
 			inicio = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 			fim = inicio.AddDate(0, 1, 0).Add(-time.Nanosecond)
 		}
-	default: // Padrão para mensal
+	default:
 		inicio = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 		fim = inicio.AddDate(0, 1, 0).Add(-time.Nanosecond)
 	}
@@ -526,62 +510,79 @@ func gerarKPIsAutomaticos(userID string) ([]models.KPI, error) {
 	kpis := []models.KPI{}
 	now := time.Now()
 
-	// Períodos comuns para KPIs
 	ultimoMesInicio := time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, now.Location())
 	ultimoMesFim := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Add(-time.Nanosecond)
 
-	// Buscar dados necessários
 	var todosTalhoes []models.Talhao
-	db.Where("user_id = ?", userID).Find(&todosTalhoes) // Sem filtro de data específico, cálculos internos decidem
+	db.Where("user_id = ?", userID).Find(&todosTalhoes)
 	var todosItensEstoque []models.EstoqueItem
 	db.Where("user_id = ?", userID).Find(&todosItensEstoque)
-	var tarefasRecentes []models.Tarefa // Para eficiência operacional, pegar tarefas recentes
+	var tarefasRecentes []models.Tarefa
 	db.Where("user_id = ? AND data_inicio >= ?", userID, now.AddDate(0, -3, 0)).Find(&tarefasRecentes)
-	var transacoesUltimoMes []models.FinanceiroTransacao // Para margem de lucro mensal
+	var transacoesUltimoMes []models.FinanceiroTransacao
 	db.Where("user_id = ? AND data_transacao BETWEEN ? AND ?", userID, ultimoMesInicio, ultimoMesFim).Find(&transacoesUltimoMes)
 	var todosSistemasIrrigacao []models.SistemaIrrigacao
 	db.Where("user_id = ?", userID).Find(&todosSistemasIrrigacao)
 
-	// Metas (exemplos, idealmente configuráveis)
-	metaProdutividade := decimal.NewFromFloat(5.0) // ton/ha
-	metaMargemLucro := decimal.NewFromFloat(20.0)  // %
+	metaProdutividade := decimal.NewFromFloat(5.0)
+	metaMargemLucro := decimal.NewFromFloat(20.0)
 
-	// --- KPI de Produtividade Média ---
+	// KPI de Produtividade Média
 	prodMedia := utils.CalcularProdutividadeMedia(todosTalhoes)
 	if !prodMedia.IsZero() {
 		kpis = append(kpis, models.KPI{
-			UserID: userUUID, Nome: "Produtividade Média da Fazenda", Categoria: "Produção",
-			Valor: prodMedia, Unidade: "ton/ha", Periodo: "safra_atual",
-			DataInicio: now.AddDate(-1, 0, 0), DataFim: now, DataCalculo: now, FonteDados: "Automático",
-			Meta: decimal.NewNullDecimal(metaProdutividade),
+			UserID:     userUUID,
+			Nome:       "Produtividade Média da Fazenda",
+			Categoria:  "Produção",
+			Valor:      prodMedia,
+			Unidade:    "ton/ha",
+			Periodo:    "safra_atual",
+			DataInicio: now.AddDate(-1, 0, 0),
+			DataFim:    now,
+			Meta:       metaProdutividade,
 		})
 	}
 
-	// --- KPI de Eficiência de Estoque ---
+	// KPI de Eficiência de Estoque
 	eficienciaEstoque := utils.CalcularEficienciaEstoque(todosItensEstoque)
 	kpis = append(kpis, models.KPI{
-		UserID: userUUID, Nome: "Eficiência de Estoque", Categoria: "Estoque",
-		Valor: eficienciaEstoque, Unidade: "%", Periodo: "atual",
-		DataInicio: now, DataFim: now, DataCalculo: now, FonteDados: "Automático",
+		UserID:     userUUID,
+		Nome:       "Eficiência de Estoque",
+		Categoria:  "Estoque",
+		Valor:      eficienciaEstoque,
+		Unidade:    "%",
+		Periodo:    "atual",
+		DataInicio: now,
+		DataFim:    now,
 	})
 
-	// --- KPI de Índice de Sustentabilidade ---
+	// KPI de Índice de Sustentabilidade
 	indiceSust := utils.CalcularIndiceSustentabilidade(todosTalhoes, todosSistemasIrrigacao)
 	kpis = append(kpis, models.KPI{
-		UserID: userUUID, Nome: "Índice de Sustentabilidade", Categoria: "Sustentabilidade",
-		Valor: indiceSust, Unidade: "%", Periodo: "atual",
-		DataInicio: now, DataFim: now, DataCalculo: now, FonteDados: "Automático",
+		UserID:     userUUID,
+		Nome:       "Índice de Sustentabilidade",
+		Categoria:  "Sustentabilidade",
+		Valor:      indiceSust,
+		Unidade:    "%",
+		Periodo:    "atual",
+		DataInicio: now,
+		DataFim:    now,
 	})
 
-	// --- KPI de Eficiência Operacional (Tarefas) ---
-	eficienciaOp := utils.CalcularEficienciaOperacional(tarefasRecentes, 90*24*time.Hour) // Últimos 90 dias
+	// KPI de Eficiência Operacional
+	eficienciaOp := utils.CalcularEficienciaOperacional(tarefasRecentes, 90*24*time.Hour)
 	kpis = append(kpis, models.KPI{
-		UserID: userUUID, Nome: "Eficiência Operacional (Tarefas)", Categoria: "Operacional",
-		Valor: eficienciaOp, Unidade: "%", Periodo: "ultimos_90_dias",
-		DataInicio: now.AddDate(0, -3, 0), DataFim: now, DataCalculo: now, FonteDados: "Automático",
+		UserID:     userUUID,
+		Nome:       "Eficiência Operacional (Tarefas)",
+		Categoria:  "Operacional",
+		Valor:      eficienciaOp,
+		Unidade:    "%",
+		Periodo:    "ultimos_90_dias",
+		DataInicio: now.AddDate(0, -3, 0),
+		DataFim:    now,
 	})
 
-	// --- KPI de Margem de Lucro Mensal ---
+	// KPI de Margem de Lucro Mensal
 	var receitaUltimoMes, despesaUltimoMes decimal.Decimal
 	for _, t := range transacoesUltimoMes {
 		if strings.ToLower(t.Tipo) == "receita" {
@@ -592,14 +593,18 @@ func gerarKPIsAutomaticos(userID string) ([]models.KPI, error) {
 	}
 	margemLucroMensal := utils.CalcularMargemLucro(receitaUltimoMes, despesaUltimoMes)
 	kpis = append(kpis, models.KPI{
-		UserID: userUUID, Nome: "Margem de Lucro (Último Mês)", Categoria: "Financeiro",
-		Valor: margemLucroMensal, Unidade: "%", Periodo: "ultimo_mes",
-		DataInicio: ultimoMesInicio, DataFim: ultimoMesFim, DataCalculo: now, FonteDados: "Automático",
-		Meta: decimal.NewNullDecimal(metaMargemLucro),
+		UserID:     userUUID,
+		Nome:       "Margem de Lucro (Último Mês)",
+		Categoria:  "Financeiro",
+		Valor:      margemLucroMensal,
+		Unidade:    "%",
+		Periodo:    "ultimo_mes",
+		DataInicio: ultimoMesInicio,
+		DataFim:    ultimoMesFim,
+		Meta:       metaMargemLucro,
 	})
 
-	// --- KPI de Saúde Geral da Fazenda ---
-	// Este KPI depende de outros KPIs e metas
+	// KPI de Saúde Geral da Fazenda
 	saudeGeral := utils.CalcularIndicadorSaude(
 		prodMedia, metaProdutividade,
 		eficienciaEstoque,
@@ -607,12 +612,16 @@ func gerarKPIsAutomaticos(userID string) ([]models.KPI, error) {
 		margemLucroMensal, metaMargemLucro,
 	)
 	kpis = append(kpis, models.KPI{
-		UserID: userUUID, Nome: "Saúde Geral da Fazenda", Categoria: "Geral",
-		Valor: saudeGeral, Unidade: "%", Periodo: "atual",
-		DataInicio: now, DataFim: now, DataCalculo: now, FonteDados: "Automático",
+		UserID:     userUUID,
+		Nome:       "Saúde Geral da Fazenda",
+		Categoria:  "Geral",
+		Valor:      saudeGeral,
+		Unidade:    "%",
+		Periodo:    "atual",
+		DataInicio: now,
+		DataFim:    now,
 	})
 
-	// Adicionar ID e CreatedAt/UpdatedAt para cada KPI
 	for i := range kpis {
 		kpis[i].ID = uuid.New()
 		kpis[i].CreatedAt = now
@@ -622,16 +631,11 @@ func gerarKPIsAutomaticos(userID string) ([]models.KPI, error) {
 	return kpis, nil
 }
 
-// --- Funções Auxiliares para Geração de Conteúdo de Relatório ---
-
-// calcularProducaoMensal agrega a produção mensal com base nos dados dos talhões.
-// Utiliza Talhao.ProdutividadeReal e Talhao.DataColheita.
+// calcularProducaoMensal agrega a produção mensal com base nos dados dos talhões
 func calcularProducaoMensal(userID string, inicio, fim time.Time) ([]map[string]interface{}, error) {
 	db := database.GetDB()
 	var talhoesComColheita []models.Talhao
 
-	// Busca talhões cuja data de colheita está dentro do período do relatório
-	// e que tenham uma produtividade real registrada.
 	err := db.Where("user_id = ? AND data_colheita IS NOT NULL AND data_colheita BETWEEN ? AND ? AND produtividade_real IS NOT NULL AND produtividade_real > 0", userID, inicio, fim).
 		Order("data_colheita ASC").
 		Find(&talhoesComColheita).Error
@@ -642,10 +646,8 @@ func calcularProducaoMensal(userID string, inicio, fim time.Time) ([]map[string]
 
 	producaoMensalMap := make(map[string]decimal.Decimal)
 	for _, talhao := range talhoesComColheita {
-		// Checagem dupla, embora a query já filtre por data_colheita IS NOT NULL
 		if talhao.DataColheita != nil && !talhao.ProdutividadeReal.IsZero() {
-			mesAno := talhao.DataColheita.Format("2006-01") // Formato YYYY-MM para fácil ordenação
-			// Produção do talhão = ProdutividadeReal (por hectare) * Area (hectares)
+			mesAno := talhao.DataColheita.Format("2006-01")
 			producaoDoTalhao := talhao.ProdutividadeReal.Mul(talhao.Area)
 
 			if val, ok := producaoMensalMap[mesAno]; ok {
@@ -656,13 +658,12 @@ func calcularProducaoMensal(userID string, inicio, fim time.Time) ([]map[string]
 		}
 	}
 
-	// Converte o mapa para uma lista de mapas, ordenada por mês, para o JSON
 	var resultadoFinal []map[string]interface{}
 	meses := make([]string, 0, len(producaoMensalMap))
 	for k := range producaoMensalMap {
 		meses = append(meses, k)
 	}
-	sort.Strings(meses) // Ordena os meses cronologicamente
+	sort.Strings(meses)
 
 	for _, mes := range meses {
 		resultadoFinal = append(resultadoFinal, map[string]interface{}{
@@ -673,14 +674,14 @@ func calcularProducaoMensal(userID string, inicio, fim time.Time) ([]map[string]
 	return resultadoFinal, nil
 }
 
-// calcularDistribuicaoCustos agrega os custos por categoria a partir de uma lista de transações.
+// calcularDistribuicaoCustos agrega os custos por categoria
 func calcularDistribuicaoCustos(transacoes []models.FinanceiroTransacao) []map[string]interface{} {
 	distribuicaoCustosMap := make(map[string]decimal.Decimal)
-	for _, transacao := range transacoes { // transacoes já devem estar filtradas pelo período do relatório
-		if strings.ToLower(transacao.Tipo) == "despesa" { // Considera apenas despesas
+	for _, transacao := range transacoes {
+		if strings.ToLower(transacao.Tipo) == "despesa" {
 			categoria := transacao.Categoria
 			if strings.TrimSpace(categoria) == "" {
-				categoria = "Sem Categoria" // Agrupa despesas sem categoria definida
+				categoria = "Sem Categoria"
 			}
 			if val, ok := distribuicaoCustosMap[categoria]; ok {
 				distribuicaoCustosMap[categoria] = val.Add(transacao.Valor)
@@ -690,13 +691,12 @@ func calcularDistribuicaoCustos(transacoes []models.FinanceiroTransacao) []map[s
 		}
 	}
 
-	// Converte o mapa para uma lista de mapas, ordenada por categoria, para o JSON
 	var resultadoFinal []map[string]interface{}
 	categorias := make([]string, 0, len(distribuicaoCustosMap))
 	for k := range distribuicaoCustosMap {
 		categorias = append(categorias, k)
 	}
-	sort.Strings(categorias) // Ordena por nome da categoria
+	sort.Strings(categorias)
 
 	for _, cat := range categorias {
 		resultadoFinal = append(resultadoFinal, map[string]interface{}{
@@ -707,14 +707,150 @@ func calcularDistribuicaoCustos(transacoes []models.FinanceiroTransacao) []map[s
 	return resultadoFinal
 }
 
-// generateReportContent gera o conteúdo do relatório e o armazena no campo ConteudoGerado.
+// SumarizarEstoquePorCategoria sumariza estoque por categoria
+func SumarizarEstoquePorCategoria(itens []models.EstoqueItem) []map[string]interface{} {
+	categoriaMap := make(map[string]struct {
+		quantidade   decimal.Decimal
+		valorTotal   decimal.Decimal
+		qtdItens     int
+		qtdAbaixoMin int
+	})
+
+	for _, item := range itens {
+		categoria := item.Categoria
+		if strings.TrimSpace(categoria) == "" {
+			categoria = "Sem Categoria"
+		}
+
+		valorItem := item.Quantidade.Mul(item.PrecoUnitario)
+
+		if entry, exists := categoriaMap[categoria]; exists {
+			entry.quantidade = entry.quantidade.Add(item.Quantidade)
+			entry.valorTotal = entry.valorTotal.Add(valorItem)
+			entry.qtdItens++
+			if item.QuantidadeMin.GreaterThan(decimal.Zero) && item.Quantidade.LessThan(item.QuantidadeMin) {
+				entry.qtdAbaixoMin++
+			}
+			categoriaMap[categoria] = entry
+		} else {
+			abaixoMin := 0
+			if item.QuantidadeMin.GreaterThan(decimal.Zero) && item.Quantidade.LessThan(item.QuantidadeMin) {
+				abaixoMin = 1
+			}
+			categoriaMap[categoria] = struct {
+				quantidade   decimal.Decimal
+				valorTotal   decimal.Decimal
+				qtdItens     int
+				qtdAbaixoMin int
+			}{
+				quantidade:   item.Quantidade,
+				valorTotal:   valorItem,
+				qtdItens:     1,
+				qtdAbaixoMin: abaixoMin,
+			}
+		}
+	}
+
+	var resultado []map[string]interface{}
+	categorias := make([]string, 0, len(categoriaMap))
+	for k := range categoriaMap {
+		categorias = append(categorias, k)
+	}
+	sort.Strings(categorias)
+
+	for _, cat := range categorias {
+		entry := categoriaMap[cat]
+		resultado = append(resultado, map[string]interface{}{
+			"categoria":           cat,
+			"quantidade_total":    entry.quantidade,
+			"valor_total":         entry.valorTotal,
+			"quantidade_itens":    entry.qtdItens,
+			"itens_abaixo_minimo": entry.qtdAbaixoMin,
+		})
+	}
+
+	return resultado
+}
+
+// SumarizarTarefasPorStatus sumariza tarefas por status
+func SumarizarTarefasPorStatus(tarefas []models.Tarefa) map[string]int {
+	statusMap := make(map[string]int)
+
+	for _, tarefa := range tarefas {
+		status := tarefa.Status
+		if strings.TrimSpace(status) == "" {
+			status = "Sem Status"
+		}
+		statusMap[status]++
+	}
+
+	return statusMap
+}
+
+// SumarizarTarefasPorCategoria sumariza tarefas por categoria
+func SumarizarTarefasPorCategoria(tarefas []models.Tarefa) map[string]int {
+	categoriaMap := make(map[string]int)
+
+	for _, tarefa := range tarefas {
+		categoria := tarefa.Categoria
+		if strings.TrimSpace(categoria) == "" {
+			categoria = "Sem Categoria"
+		}
+		categoriaMap[categoria]++
+	}
+
+	return categoriaMap
+}
+
+// SumarizarDadosClimaticos sumariza dados climáticos do período
+func SumarizarDadosClimaticos(dados []models.DadosClimaticos) map[string]interface{} {
+	if len(dados) == 0 {
+		return map[string]interface{}{
+			"temperatura_media":  0,
+			"temperatura_min":    0,
+			"temperatura_max":    0,
+			"precipitacao_total": 0,
+			"umidade_media":      0,
+			"dias_com_dados":     0,
+		}
+	}
+
+	var tempTotal, precipitacaoTotal, umidadeTotal decimal.Decimal
+	tempMin := dados[0].TemperaturaMin
+	tempMax := dados[0].TemperaturaMax
+
+	for _, dado := range dados {
+		tempTotal = tempTotal.Add(dado.Temperatura)
+		precipitacaoTotal = precipitacaoTotal.Add(dado.Precipitacao)
+		umidadeTotal = umidadeTotal.Add(dado.Umidade)
+
+		if dado.TemperaturaMin.LessThan(tempMin) {
+			tempMin = dado.TemperaturaMin
+		}
+		if dado.TemperaturaMax.GreaterThan(tempMax) {
+			tempMax = dado.TemperaturaMax
+		}
+	}
+
+	qtdDados := decimal.NewFromInt(int64(len(dados)))
+
+	return map[string]interface{}{
+		"temperatura_media":  tempTotal.Div(qtdDados).RoundBank(2),
+		"temperatura_min":    tempMin,
+		"temperatura_max":    tempMax,
+		"precipitacao_total": precipitacaoTotal,
+		"umidade_media":      umidadeTotal.Div(qtdDados).RoundBank(2),
+		"dias_com_dados":     len(dados),
+	}
+}
+
+// generateReportContent gera o conteúdo do relatório
 func generateReportContent(relatorio *models.Relatorio) {
 	userID := relatorio.UserID.String()
 	db := database.GetDB()
 	reportData := make(map[string]interface{})
 	var processingError error
 
-	// Atualizar status para "Processando"
 	db.Model(relatorio).Update("status", "Processando")
 
 	reportData["nome_relatorio"] = relatorio.Nome
@@ -723,81 +859,65 @@ func generateReportContent(relatorio *models.Relatorio) {
 	reportData["periodo_inicio_real"] = relatorio.PeriodoInicio.Format("2006-01-02")
 	reportData["periodo_fim_real"] = relatorio.PeriodoFim.Format("2006-01-02")
 	reportData["data_geracao_conteudo"] = time.Now().Format("2006-01-02 15:04:05")
-	reportData["parametros_usados"] = relatorio.Parametros // Já é string JSON
+	reportData["parametros_usados"] = relatorio.Parametros
 
-	// Buscar dados comuns a muitos relatórios
 	var todosTalhoes []models.Talhao
 	db.Where("user_id = ?", userID).Find(&todosTalhoes)
 	var todosItensEstoque []models.EstoqueItem
 	db.Where("user_id = ?", userID).Find(&todosItensEstoque)
 	var todasTarefas []models.Tarefa
-	db.Where("user_id = ? AND data_inicio <= ? AND (data_prevista >= ? OR data_prevista IS NULL)", userID, relatorio.PeriodoFim, relatorio.PeriodoInicio).Find(&todasTarefas) // Ajustado para data_prevista
+	db.Where("user_id = ? AND data_inicio <= ? AND (data_prevista >= ? OR data_prevista IS NULL)", userID, relatorio.PeriodoFim, relatorio.PeriodoInicio).Find(&todasTarefas)
 	var todasTransacoes []models.FinanceiroTransacao
 	db.Where("user_id = ? AND data_transacao BETWEEN ? AND ?", userID, relatorio.PeriodoInicio, relatorio.PeriodoFim).Find(&todasTransacoes)
 	var todosSistemasIrrigacao []models.SistemaIrrigacao
 	db.Where("user_id = ?", userID).Find(&todosSistemasIrrigacao)
-	var dadosClimaticosPeriodo []models.DadosClimaticos // Definido aqui para uso no case "clima"
+	var dadosClimaticosPeriodo []models.DadosClimaticos
 	db.Where("user_id = ? AND data_coleta BETWEEN ? AND ?", userID, relatorio.PeriodoInicio, relatorio.PeriodoFim).Find(&dadosClimaticosPeriodo)
 
 	switch relatorio.Tipo {
-	case "geral": // Para o Dashboard Executivo
-		// Produção Mensal
+	case "geral":
 		producaoMensalData, err := calcularProducaoMensal(userID, relatorio.PeriodoInicio, relatorio.PeriodoFim)
 		if err != nil {
 			reportData["erro_calculo_producao_mensal"] = fmt.Sprintf("Falha ao calcular produção mensal: %v", err)
-			if processingError == nil {
-				processingError = err
-			}
+			processingError = err
 		} else {
 			reportData["producao_mensal_dashboard"] = producaoMensalData
 		}
 
-		// Distribuição de Custos
-		// todasTransacoes já está disponível e filtrada pelo período do relatório
 		reportData["distribuicao_custos_dashboard"] = calcularDistribuicaoCustos(todasTransacoes)
-
-		// Outros dados gerais podem ser adicionados aqui, como KPIs principais, etc.
-		kpisRecentes, _ := gerarKPIsAutomaticos(userID) // Pega alguns KPIs chave
+		kpisRecentes, _ := gerarKPIsAutomaticos(userID)
 		reportData["kpis_principais_dashboard"] = kpisRecentes
 
 	case "producao":
-		// Produção Mensal para o relatório de produção
 		producaoMensalData, err := calcularProducaoMensal(userID, relatorio.PeriodoInicio, relatorio.PeriodoFim)
 		if err != nil {
 			reportData["erro_calculo_producao_mensal"] = fmt.Sprintf("Falha ao calcular produção mensal: %v", err)
-			if processingError == nil {
-				processingError = err
-			}
+			processingError = err
 		} else {
 			reportData["producao_mensal_detalhada"] = producaoMensalData
 		}
 
-		// Adicionar histórico de produtividade se disponível/relevante
-		// Exemplo: Produtividade média dos talhões no período
 		var talhoesNoPeriodo []models.Talhao
 		db.Where("user_id = ? AND data_colheita BETWEEN ? AND ?", userID, relatorio.PeriodoInicio, relatorio.PeriodoFim).Find(&talhoesNoPeriodo)
 		reportData["produtividade_media_talhoes_periodo"] = utils.CalcularProdutividadeMedia(talhoesNoPeriodo)
 		reportData["detalhes_talhoes_producao_periodo"] = talhoesNoPeriodo
 
 	case "estoque":
-		// Alertas de estoque (itens abaixo do mínimo, perto do vencimento)
 		var itensAbaixoMinimo []models.EstoqueItem
 		db.Where("user_id = ? AND quantidade < quantidade_minima", userID).Find(&itensAbaixoMinimo)
 		reportData["itens_estoque_abaixo_minimo"] = itensAbaixoMinimo
 
 		var itensProximoVencimento []models.EstoqueItem
-		dataLimiteVencimento := time.Now().AddDate(0, 0, 30) // Próximos 30 dias
+		dataLimiteVencimento := time.Now().AddDate(0, 0, 30)
 		db.Where("user_id = ? AND data_validade IS NOT NULL AND data_validade BETWEEN ? AND ?", userID, time.Now(), dataLimiteVencimento).Find(&itensProximoVencimento)
 		reportData["itens_estoque_proximo_vencimento"] = itensProximoVencimento
 		reportData["valor_total_estoque"] = utils.CalcularValorTotalEstoque(todosItensEstoque)
-		reportData["sumario_estoque_por_categoria"] = utils.SumarizarEstoquePorCategoria(todosItensEstoque)
+		reportData["sumario_estoque_por_categoria"] = SumarizarEstoquePorCategoria(todosItensEstoque)
 
 	case "financeiro":
-		// Distribuição de Custos
 		reportData["distribuicao_custos_por_categoria"] = calcularDistribuicaoCustos(todasTransacoes)
 
-		// Buscar transações do período anterior para cálculo de tendências
-		periodoAnteriorInicio := relatorio.PeriodoInicio.AddDate(0, -int(relatorio.PeriodoFim.Sub(relatorio.PeriodoInicio).Hours()/(24*30)), 0) // Aproximação de meses
+		periodoAnteriorInicio := relatorio.PeriodoInicio.AddDate(0, -int(relatorio.PeriodoFim.Sub(relatorio.PeriodoInicio).Hours()/(24*30)), 0)
 		if relatorio.Periodo == "anual" {
 			periodoAnteriorInicio = relatorio.PeriodoInicio.AddDate(-1, 0, 0)
 		}
@@ -807,21 +927,19 @@ func generateReportContent(relatorio *models.Relatorio) {
 
 		analyticsFinanceiro := utils.CalculateFinancialAnalytics(todasTransacoes, transacoesPeriodoAnterior, relatorio.PeriodoInicio, relatorio.PeriodoFim)
 		reportData["analise_financeira_completa"] = analyticsFinanceiro
-		reportData["transacoes_periodo_atual"] = todasTransacoes // Pode ser grande, considerar resumo
+		reportData["transacoes_periodo_atual"] = todasTransacoes
 
 	case "tarefas":
-		// Tarefas atrasadas
 		var tarefasAtrasadas []models.Tarefa
 		db.Where("user_id = ? AND status NOT IN (?) AND data_prevista < ?", userID, []string{"Concluído", "Cancelado"}, time.Now()).Find(&tarefasAtrasadas)
 		reportData["tarefas_atrasadas"] = tarefasAtrasadas
-		reportData["sumario_tarefas_status"] = utils.SumarizarTarefasPorStatus(todasTarefas)
-		reportData["sumario_tarefas_categoria"] = utils.SumarizarTarefasPorCategoria(todasTarefas)
+		reportData["sumario_tarefas_status"] = SumarizarTarefasPorStatus(todasTarefas)
+		reportData["sumario_tarefas_categoria"] = SumarizarTarefasPorCategoria(todasTarefas)
 		reportData["percentual_conclusao_tarefas"] = utils.CalcularTarefasConcluidas(todasTarefas)
 
 	case "clima":
-		// Sumário: temp media, min, max; precipitação total, etc.
 		if len(dadosClimaticosPeriodo) > 0 {
-			reportData["sumario_climatico_periodo"] = utils.SumarizarDadosClimaticos(dadosClimaticosPeriodo)
+			reportData["sumario_climatico_periodo"] = SumarizarDadosClimaticos(dadosClimaticosPeriodo)
 		}
 		var alertasClimaticosPeriodo []models.AlertaClimatico
 		db.Where("user_id = ? AND created_at BETWEEN ? AND ?", userID, relatorio.PeriodoInicio, relatorio.PeriodoFim).Find(&alertasClimaticosPeriodo)
@@ -830,24 +948,18 @@ func generateReportContent(relatorio *models.Relatorio) {
 	case "sustentabilidade":
 		reportData["indice_sustentabilidade_geral"] = utils.CalcularIndiceSustentabilidade(todosTalhoes, todosSistemasIrrigacao)
 		reportData["consumo_medio_agua_ha"] = utils.CalcularConsumoMedioAgua(todosSistemasIrrigacao, todosTalhoes)
-		// Detalhes dos fatores do índice de sustentabilidade
-		// ... (poderia detalhar cada componente do cálculo de utils.CalcularIndiceSustentabilidade)
 
 	default:
 		err := fmt.Errorf("tipo de relatório desconhecido: %s", relatorio.Tipo)
 		reportData["erro_processamento"] = err.Error()
-		if processingError == nil {
-			processingError = err
-		}
+		processingError = err
 	}
 
 	conteudoJSON, jsonErr := json.MarshalIndent(reportData, "", "  ")
 	if jsonErr != nil {
 		fmt.Printf("Erro ao converter dados do relatório para JSON: %v\n", jsonErr)
 		conteudoJSON = []byte(fmt.Sprintf(`{"erro_serializacao": "Falha ao gerar conteúdo JSON do relatório: %s"}`, jsonErr.Error()))
-		if processingError == nil { // Se o erro foi só na serialização
-			processingError = jsonErr
-		}
+		processingError = jsonErr
 	}
 
 	finalStatus := "Disponível"
@@ -858,14 +970,7 @@ func generateReportContent(relatorio *models.Relatorio) {
 	updates := map[string]interface{}{
 		"status":          finalStatus,
 		"conteudo_gerado": json.RawMessage(conteudoJSON),
-		"data_conclusao":  time.Now(), // Data de conclusão da geração do conteúdo
 		"updated_at":      time.Now(),
-	}
-	// Não definir caminho_arquivo se o formato for JSON e o conteúdo estiver embutido
-	if relatorio.Formato != "JSON" && finalStatus == "Disponível" {
-		// Lógica para gerar e salvar arquivo (PDF, Excel) e então definir caminho_arquivo
-		// Por ora, como estamos focando em conteúdo JSON:
-		// updates["caminho_arquivo"] = "/caminho/para/arquivo_gerado." + strings.ToLower(relatorio.Formato)
 	}
 
 	if dbUpdateErr := db.Model(relatorio).Updates(updates).Error; dbUpdateErr != nil {
@@ -873,16 +978,14 @@ func generateReportContent(relatorio *models.Relatorio) {
 	}
 }
 
-// GetDashboardStats (simplificado, apenas para mostrar a estrutura, pode ser mais elaborado)
+// GetDashboardStats
 func GetDashboardStats(c *gin.Context) {
 	userID := c.GetString("user_id")
 	db := database.GetDB()
-	// Para o dashboard, você pode querer buscar KPIs recentes ou calcular alguns na hora.
-	// Exemplo: buscar os 5 KPIs mais recentes.
-	var kpis []models.KPI
-	db.Where("user_id = ?", userID).Order("data_calculo DESC").Limit(5).Find(&kpis)
 
-	// Ou calcular alguns dados rápidos:
+	var kpis []models.KPI
+	db.Where("user_id = ?", userID).Order("created_at DESC").Limit(5).Find(&kpis)
+
 	var totalTalhoes int64
 	db.Model(&models.Talhao{}).Where("user_id = ?", userID).Count(&totalTalhoes)
 
@@ -893,11 +996,10 @@ func GetDashboardStats(c *gin.Context) {
 		"kpis_recentes":     kpis,
 		"total_talhoes":     totalTalhoes,
 		"tarefas_pendentes": tarefasPendentes,
-		// ... outros dados rápidos para o dashboard
 	})
 }
 
-// GetRelatorioEstatisticas (simplificado)
+// GetRelatorioEstatisticas
 func GetRelatorioEstatisticas(c *gin.Context) {
 	userID := c.GetString("user_id")
 	db := database.GetDB()
@@ -959,9 +1061,9 @@ func UpdateKPI(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Valor da Meta inválido"})
 			return
 		}
-		updateMap["meta"] = decimal.NewNullDecimal(m)
+		updateMap["meta"] = m
 	} else {
-		updateMap["meta"] = decimal.NullDecimal{Valid: false}
+		updateMap["meta"] = decimal.Zero
 	}
 
 	if req.Variacao != nil && *req.Variacao != "" {
@@ -970,9 +1072,9 @@ func UpdateKPI(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Valor da Variação inválido"})
 			return
 		}
-		updateMap["variacao"] = decimal.NewNullDecimal(v)
+		updateMap["variacao"] = v
 	} else {
-		updateMap["variacao"] = decimal.NullDecimal{Valid: false}
+		updateMap["variacao"] = decimal.Zero
 	}
 
 	if err := db.Model(&kpi).Updates(updateMap).Error; err != nil {
@@ -981,7 +1083,7 @@ func UpdateKPI(c *gin.Context) {
 	}
 	database.LogActivity(userUUID, "UPDATE", "kpi", &kpi.ID, fmt.Sprintf("KPI '%s' atualizado.", kpi.Nome), c.ClientIP(), c.GetHeader("User-Agent"))
 
-	db.First(&kpi, "id = ?", kpiID) // Re-fetch
+	db.First(&kpi, "id = ?", kpiID)
 	c.JSON(http.StatusOK, gin.H{"message": "KPI atualizado com sucesso", "kpi": kpi})
 }
 

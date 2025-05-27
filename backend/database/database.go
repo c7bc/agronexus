@@ -44,7 +44,7 @@ func Connect() error {
 	// Configure GORM logger for production
 	var gormLogger logger.Interface
 	if os.Getenv("APP_ENV") == "production" {
-		gormLogger = logger.Default.LogMode(logger.Silent)
+		gormLogger = logger.Default.LogMode(logger.Error)
 	} else {
 		gormLogger = logger.Default.LogMode(logger.Info)
 	}
@@ -56,7 +56,7 @@ func Connect() error {
 		PrepareStmt:            true,
 		CreateBatchSize:        1000,
 		NowFunc: func() time.Time {
-			return time.Now().UTC()
+			return time.Now().Local()
 		},
 	})
 
@@ -103,7 +103,7 @@ func Migrate() error {
 
 	// Enable UUID extension
 	if err := DB.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"").Error; err != nil {
-		return fmt.Errorf("failed to create uuid extension: %v", err)
+		log.Printf("Warning: Could not create uuid-ossp extension: %v", err)
 	}
 
 	// Migrate all models
@@ -121,11 +121,13 @@ func Migrate() error {
 		&models.KPI{},
 		&models.FinanceiroTransacao{},
 		&models.SensorData{},
+		&models.Notificacao{},
+		&models.Orcamento{},
 	}
 
 	for _, model := range models {
 		if err := DB.AutoMigrate(model); err != nil {
-			return fmt.Errorf("failed to migrate model: %v", err)
+			return fmt.Errorf("failed to migrate %T: %v", model, err)
 		}
 	}
 
@@ -133,13 +135,14 @@ func Migrate() error {
 	if err := DB.Exec(`
         CREATE TABLE IF NOT EXISTS refresh_tokens (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            token TEXT NOT NULL UNIQUE,
-            expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            token VARCHAR(255) UNIQUE NOT NULL,
+            user_id UUID NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     `).Error; err != nil {
-		log.Printf("Refresh tokens table might already exist or error: %v", err)
+		log.Printf("Warning: Could not create refresh_tokens table: %v", err)
 	}
 
 	// Create indexes for refresh tokens table
@@ -155,20 +158,15 @@ func Migrate() error {
             record_id UUID NOT NULL,
             operation VARCHAR(20) NOT NULL,
             data JSONB,
-            previous_data JSONB,
-            checksum VARCHAR(32),
-            timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             user_id UUID,
-            device_id VARCHAR(100),
-            version BIGINT DEFAULT 1,
-            dependencies UUID[],
-            priority INTEGER DEFAULT 5,
-            retries INTEGER DEFAULT 0,
-            applied BOOLEAN DEFAULT FALSE,
-            resolved BOOLEAN DEFAULT FALSE
+            checksum VARCHAR(64),
+            applied BOOLEAN DEFAULT false,
+            resolved BOOLEAN DEFAULT false,
+            conflict_data JSONB
         )
     `).Error; err != nil {
-		log.Printf("Sync changes table might already exist or error: %v", err)
+		log.Printf("Warning: Could not create sync_changes table: %v", err)
 	}
 
 	// Create indexes for sync changes table
@@ -182,18 +180,17 @@ func Migrate() error {
 	if err := DB.Exec(`
         CREATE TABLE IF NOT EXISTS activity_logs (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            action VARCHAR(100) NOT NULL,
-            resource_type VARCHAR(50),
+            user_id UUID NOT NULL,
+            action VARCHAR(50) NOT NULL,
+            resource_type VARCHAR(50) NOT NULL,
             resource_id UUID,
             description TEXT,
             ip_address INET,
             user_agent TEXT,
-            metadata JSONB,
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     `).Error; err != nil {
-		log.Printf("Activity logs table might already exist or error: %v", err)
+		log.Printf("Warning: Could not create activity_logs table: %v", err)
 	}
 
 	// Create indexes for activity logs
@@ -203,12 +200,12 @@ func Migrate() error {
 
 	// Create performance indexes for better query optimization
 	if err := createIndexes(); err != nil {
-		log.Printf("Warning: Some indexes might not have been created: %v", err)
+		log.Printf("Warning: Some indexes could not be created: %v", err)
 	}
 
 	// Create triggers for audit and data integrity
 	if err := createTriggers(); err != nil {
-		log.Printf("Warning: Some triggers might not have been created: %v", err)
+		log.Printf("Warning: Some triggers could not be created: %v", err)
 	}
 
 	log.Println("Database migrations completed successfully")
@@ -218,88 +215,81 @@ func Migrate() error {
 // createIndexes creates database indexes for performance optimization
 func createIndexes() error {
 	indexes := []string{
-		// Users indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users(email)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_active ON users(is_active)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_plan ON users(plan)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_last_login ON users(last_login)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_created_at ON users(created_at)",
+		// User indexes
+		"CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)",
+		"CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan)",
+		"CREATE INDEX IF NOT EXISTS idx_users_is_active ON users(is_active)",
 
-		// Talhoes indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_user_id ON talhoes(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_cultura ON talhoes(cultura)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_status ON talhoes(status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_data_plantio ON talhoes(data_plantio)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_data_colheita ON talhoes(data_colheita)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_area ON talhoes(area)",
+		// Talhao indexes
+		"CREATE INDEX IF NOT EXISTS idx_talhoes_user_id ON talhoes(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_talhoes_status ON talhoes(status)",
+		"CREATE INDEX IF NOT EXISTS idx_talhoes_cultura ON talhoes(cultura)",
+		"CREATE INDEX IF NOT EXISTS idx_talhoes_ativo ON talhoes(ativo)",
 
-		// Tarefas indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_user_id ON tarefas(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_talhao_id ON tarefas(talhao_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_status ON tarefas(status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_data_inicio ON tarefas(data_inicio)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_prioridade ON tarefas(prioridade)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_categoria ON tarefas(categoria)",
+		// EstoqueItem indexes
+		"CREATE INDEX IF NOT EXISTS idx_estoque_itens_user_id ON estoque_itens(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_estoque_itens_categoria ON estoque_itens(categoria)",
+		"CREATE INDEX IF NOT EXISTS idx_estoque_itens_status ON estoque_itens(status)",
+		"CREATE INDEX IF NOT EXISTS idx_estoque_itens_data_validade ON estoque_itens(data_validade)",
 
-		// Estoque indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_estoque_itens_user_id ON estoque_itens(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_estoque_itens_categoria ON estoque_itens(categoria)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_estoque_itens_status ON estoque_itens(status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_estoque_itens_data_validade ON estoque_itens(data_validade)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_estoque_itens_quantidade ON estoque_itens(quantidade)",
+		// Movimentacao indexes
+		"CREATE INDEX IF NOT EXISTS idx_movimentacoes_user_id ON movimentacoes(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_movimentacoes_estoque_item_id ON movimentacoes(estoque_item_id)",
+		"CREATE INDEX IF NOT EXISTS idx_movimentacoes_talhao_id ON movimentacoes(talhao_id)",
+		"CREATE INDEX IF NOT EXISTS idx_movimentacoes_tipo ON movimentacoes(tipo)",
+		"CREATE INDEX IF NOT EXISTS idx_movimentacoes_data_movimento ON movimentacoes(data_movimento)",
 
-		// Movimentações indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_movimentacoes_user_id ON movimentacoes(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_movimentacoes_item_id ON movimentacoes(estoque_item_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_movimentacoes_tipo ON movimentacoes(tipo)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_movimentacoes_data ON movimentacoes(data_movimento)",
+		// Tarefa indexes
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_user_id ON tarefas(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_talhao_id ON tarefas(talhao_id)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_status ON tarefas(status)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_prioridade ON tarefas(prioridade)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_categoria ON tarefas(categoria)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_data_inicio ON tarefas(data_inicio)",
+		"CREATE INDEX IF NOT EXISTS idx_tarefas_data_prevista ON tarefas(data_prevista)",
 
-		// Dados climáticos indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_dados_climaticos_user_id ON dados_climaticos(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_dados_climaticos_data_coleta ON dados_climaticos(data_coleta)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_dados_climaticos_temperatura ON dados_climaticos(temperatura)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_dados_climaticos_precipitacao ON dados_climaticos(precipitacao)",
+		// SistemaIrrigacao indexes
+		"CREATE INDEX IF NOT EXISTS idx_sistemas_irrigacao_user_id ON sistemas_irrigacao(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_sistemas_irrigacao_talhao_id ON sistemas_irrigacao(talhao_id)",
+		"CREATE INDEX IF NOT EXISTS idx_sistemas_irrigacao_status ON sistemas_irrigacao(status)",
 
-		// Alertas indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alertas_climaticos_user_id ON alertas_climaticos(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alertas_climaticos_ativo ON alertas_climaticos(ativo)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alertas_climaticos_severidade ON alertas_climaticos(severidade)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alertas_climaticos_data_inicio ON alertas_climaticos(data_inicio)",
+		// DadosClimaticos indexes
+		"CREATE INDEX IF NOT EXISTS idx_dados_climaticos_user_id ON dados_climaticos(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_dados_climaticos_data_coleta ON dados_climaticos(data_coleta)",
 
-		// Sistemas irrigação indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sistemas_irrigacao_user_id ON sistemas_irrigacao(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sistemas_irrigacao_talhao_id ON sistemas_irrigacao(talhao_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sistemas_irrigacao_status ON sistemas_irrigacao(status)",
+		// AlertaClimatico indexes
+		"CREATE INDEX IF NOT EXISTS idx_alertas_climaticos_user_id ON alertas_climaticos(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_alertas_climaticos_ativo ON alertas_climaticos(ativo)",
+		"CREATE INDEX IF NOT EXISTS idx_alertas_climaticos_tipo ON alertas_climaticos(tipo)",
 
-		// KPIs indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_kpis_user_id ON kpis(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_kpis_periodo ON kpis(periodo)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_kpis_categoria ON kpis(categoria)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_kpis_data_inicio ON kpis(data_inicio)",
+		// FinanceiroTransacao indexes
+		"CREATE INDEX IF NOT EXISTS idx_financeiro_transacoes_user_id ON financeiro_transacoes(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_financeiro_transacoes_tipo ON financeiro_transacoes(tipo)",
+		"CREATE INDEX IF NOT EXISTS idx_financeiro_transacoes_status ON financeiro_transacoes(status)",
+		"CREATE INDEX IF NOT EXISTS idx_financeiro_transacoes_data_vencimento ON financeiro_transacoes(data_vencimento)",
+		"CREATE INDEX IF NOT EXISTS idx_financeiro_transacoes_categoria ON financeiro_transacoes(categoria)",
 
-		// Transações financeiras indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_financeiro_transacoes_user_id ON financeiro_transacoes(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_financeiro_transacoes_tipo ON financeiro_transacoes(tipo)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_financeiro_transacoes_data_vencimento ON financeiro_transacoes(data_vencimento)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_financeiro_transacoes_status ON financeiro_transacoes(status)",
+		// KPI indexes
+		"CREATE INDEX IF NOT EXISTS idx_kpis_user_id ON kpis(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_kpis_categoria ON kpis(categoria)",
+		"CREATE INDEX IF NOT EXISTS idx_kpis_periodo ON kpis(periodo)",
+		"CREATE INDEX IF NOT EXISTS idx_kpis_data_inicio ON kpis(data_inicio)",
 
-		// Sensor data indexes
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sensor_data_user_id ON sensor_data(user_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sensor_data_sensor_id ON sensor_data(sensor_id)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sensor_data_timestamp ON sensor_data(data_leitura)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sensor_data_tipo_sensor ON sensor_data(tipo_sensor)",
+		// Relatorio indexes
+		"CREATE INDEX IF NOT EXISTS idx_relatorios_user_id ON relatorios(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_relatorios_tipo ON relatorios(tipo)",
+		"CREATE INDEX IF NOT EXISTS idx_relatorios_status ON relatorios(status)",
 
-		// Composite indexes for common queries
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_talhoes_user_status ON talhoes(user_id, status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_user_status ON tarefas(user_id, status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tarefas_talhao_status ON tarefas(talhao_id, status)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_dados_climaticos_date_coords ON dados_climaticos(data_coleta, localizacao)",
-		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alertas_user_ativo ON alertas_climaticos(user_id, ativo)",
+		// Notificacao indexes
+		"CREATE INDEX IF NOT EXISTS idx_notificacoes_user_id ON notificacoes(user_id)",
+		"CREATE INDEX IF NOT EXISTS idx_notificacoes_lida ON notificacoes(lida)",
+		"CREATE INDEX IF NOT EXISTS idx_notificacoes_tipo ON notificacoes(tipo)",
+		"CREATE INDEX IF NOT EXISTS idx_notificacoes_categoria ON notificacoes(categoria)",
 	}
 
-	for _, index := range indexes {
-		if err := DB.Exec(index).Error; err != nil {
-			log.Printf("Warning: Failed to create index: %s - %v", index, err)
+	for _, indexSQL := range indexes {
+		if err := DB.Exec(indexSQL).Error; err != nil {
+			log.Printf("Warning: Could not create index: %s - %v", indexSQL, err)
 		}
 	}
 
@@ -308,63 +298,41 @@ func createIndexes() error {
 
 // createTriggers creates database triggers for audit and data integrity
 func createTriggers() error {
+
+	// Create trigger functions
 	triggers := []string{
-		// Updated at trigger function
 		`CREATE OR REPLACE FUNCTION update_updated_at_column()
         RETURNS TRIGGER AS $$
         BEGIN
-            NEW.updated_at = NOW();
+            NEW.updated_at = CURRENT_TIMESTAMP;
             RETURN NEW;
         END;
-        $$ language 'plpgsql'`,
+        $$ language 'plpgsql';`,
 
-		// Sync tracking trigger function
-		`CREATE OR REPLACE FUNCTION sync_change_trigger()
+		`CREATE OR REPLACE FUNCTION sync_changes_trigger()
         RETURNS TRIGGER AS $$
         BEGIN
             IF TG_OP = 'INSERT' THEN
-                INSERT INTO sync_changes (table_name, record_id, operation, data, timestamp)
-                VALUES (TG_TABLE_NAME, NEW.id, 'INSERT', row_to_json(NEW), NOW());
+                INSERT INTO sync_changes (table_name, record_id, operation, data, user_id)
+                VALUES (TG_TABLE_NAME, NEW.id, TG_OP, row_to_json(NEW), NEW.user_id);
                 RETURN NEW;
             ELSIF TG_OP = 'UPDATE' THEN
-                INSERT INTO sync_changes (table_name, record_id, operation, data, previous_data, timestamp)
-                VALUES (TG_TABLE_NAME, NEW.id, 'UPDATE', row_to_json(NEW), row_to_json(OLD), NOW());
+                INSERT INTO sync_changes (table_name, record_id, operation, data, user_id)
+                VALUES (TG_TABLE_NAME, NEW.id, TG_OP, row_to_json(NEW), NEW.user_id);
                 RETURN NEW;
             ELSIF TG_OP = 'DELETE' THEN
-                INSERT INTO sync_changes (table_name, record_id, operation, previous_data, timestamp)
-                VALUES (TG_TABLE_NAME, OLD.id, 'DELETE', row_to_json(OLD), NOW());
+                INSERT INTO sync_changes (table_name, record_id, operation, data, user_id)
+                VALUES (TG_TABLE_NAME, OLD.id, TG_OP, row_to_json(OLD), OLD.user_id);
                 RETURN OLD;
             END IF;
             RETURN NULL;
         END;
-        $$ language 'plpgsql'`,
-
-		// Activity log trigger function
-		`CREATE OR REPLACE FUNCTION log_activity_trigger()
-        RETURNS TRIGGER AS $$
-        BEGIN
-            IF TG_OP = 'INSERT' THEN
-                INSERT INTO activity_logs (user_id, action, resource_type, resource_id, description)
-                VALUES (NEW.user_id, 'CREATE', TG_TABLE_NAME, NEW.id, 'Record created');
-                RETURN NEW;
-            ELSIF TG_OP = 'UPDATE' THEN
-                INSERT INTO activity_logs (user_id, action, resource_type, resource_id, description)
-                VALUES (NEW.user_id, 'UPDATE', TG_TABLE_NAME, NEW.id, 'Record updated');
-                RETURN NEW;
-            ELSIF TG_OP = 'DELETE' THEN
-                INSERT INTO activity_logs (user_id, action, resource_type, resource_id, description)
-                VALUES (OLD.user_id, 'DELETE', TG_TABLE_NAME, OLD.id, 'Record deleted');
-                RETURN OLD;
-            END IF;
-            RETURN NULL;
-        END;
-        $$ language 'plpgsql'`,
+        $$ language 'plpgsql';`,
 	}
 
-	// Create trigger functions
 	for _, trigger := range triggers {
 		if err := DB.Exec(trigger).Error; err != nil {
-			log.Printf("Warning: Failed to create trigger function: %v", err)
+			log.Printf("Warning: Could not create trigger function: %v", err)
 		}
 	}
 
@@ -373,7 +341,7 @@ func createTriggers() error {
 		"users", "talhoes", "estoque_itens", "movimentacoes", "tarefas",
 		"sistemas_irrigacao", "dados_climaticos", "alertas_climaticos",
 		"relatorios", "configuracao_usuarios", "kpis", "financeiro_transacoes",
-		"sensor_data",
+		"sensor_data", "notificacoes", "orcamentos",
 	}
 
 	for _, table := range tables {
@@ -382,11 +350,11 @@ func createTriggers() error {
             CREATE TRIGGER update_%s_updated_at
                 BEFORE UPDATE ON %s
                 FOR EACH ROW
-                EXECUTE FUNCTION update_updated_at_column()
-        `, table, table, table, table)
+                EXECUTE FUNCTION update_updated_at_column();`,
+			table, table, table, table)
 
 		if err := DB.Exec(triggerSQL).Error; err != nil {
-			log.Printf("Warning: Failed to create updated_at trigger for %s: %v", table, err)
+			log.Printf("Warning: Could not create updated_at trigger for %s: %v", table, err)
 		}
 	}
 
@@ -398,11 +366,11 @@ func createTriggers() error {
             CREATE TRIGGER sync_%s_changes
                 AFTER INSERT OR UPDATE OR DELETE ON %s
                 FOR EACH ROW
-                EXECUTE FUNCTION sync_change_trigger()
-        `, table, table, table, table)
+                EXECUTE FUNCTION sync_changes_trigger();`,
+			table, table, table, table)
 
 		if err := DB.Exec(triggerSQL).Error; err != nil {
-			log.Printf("Warning: Failed to create sync trigger for %s: %v", table, err)
+			log.Printf("Warning: Could not create sync trigger for %s: %v", table, err)
 		}
 	}
 
@@ -436,14 +404,10 @@ func HealthCheck() error {
 
 	sqlDB, err := DB.DB()
 	if err != nil {
-		return fmt.Errorf("failed to get sql.DB: %w", err)
+		return fmt.Errorf("failed to get underlying sql.DB: %v", err)
 	}
 
-	if err := sqlDB.Ping(); err != nil {
-		return fmt.Errorf("failed to ping database: %w", err)
-	}
-
-	return nil
+	return sqlDB.Ping()
 }
 
 // GetConnectionStats returns database connection statistics
@@ -451,6 +415,7 @@ func GetConnectionStats() map[string]interface{} {
 	if DB == nil {
 		return map[string]interface{}{
 			"status": "disconnected",
+			"error":  "database connection is nil",
 		}
 	}
 
@@ -609,7 +574,7 @@ func ValidateDataIntegrity() (bool, []string, error) {
 	for _, check := range checks {
 		var count int64
 		if err := DB.Raw(check.query).Scan(&count).Error; err != nil {
-			return false, nil, fmt.Errorf("error running integrity check: %v", err)
+			return false, issues, fmt.Errorf("failed to run integrity check: %v", err)
 		}
 
 		if count > 0 {
@@ -635,11 +600,12 @@ func OptimizeDatabase() error {
 		"sistemas_irrigacao", "dados_climaticos", "alertas_climaticos",
 		"relatorios", "configuracao_usuarios", "kpis", "financeiro_transacoes",
 		"sensor_data", "sync_changes", "activity_logs", "refresh_tokens",
+		"notificacoes", "orcamentos",
 	}
 
 	for _, table := range tables {
 		if err := DB.Exec(fmt.Sprintf("VACUUM %s", table)).Error; err != nil {
-			log.Printf("Warning: Failed to vacuum table %s: %v", table, err)
+			log.Printf("Warning: Could not vacuum table %s: %v", table, err)
 		}
 	}
 
@@ -690,22 +656,33 @@ func CreateAdminUser() error {
 		BaseModel: models.BaseModel{
 			ID: uuid.New(),
 		},
-		UserID:                adminUser.ID,
-		NotificacaoEmail:      true,
-		NotificacaoPush:       true,
-		AlertasClima:          true,
-		AlertasEstoque:        true,
-		AlertasTarefas:        true,
-		AlertasManutencao:     true,
-		RelatoriosEmail:       true,
-		RelatoriosAutomaticos: false,
-		IdiomaInterface:       "pt-BR",
-		UnidadeMedida:         "metric",
-		UnidadeArea:           "hectare",
-		UnidadeTemp:           "celsius",
-		TimezoneUsuario:       "America/Sao_Paulo",
-		MoedaPadrao:           "BRL",
-		TemaInterface:         "light",
+		UserID: adminUser.ID,
+		PreferenciasNotif: models.PreferenciasNotificacao{
+			Email: models.PreferenciasCanalNotificacao{
+				AlertasClima: true,
+				Relatorios:   true,
+				Tarefas:      false,
+				Estoque:      true,
+				Sistema:      true,
+			},
+			SMS: models.PreferenciasCanalNotificacao{
+				AlertasClima: true,
+				Relatorios:   false,
+				Tarefas:      false,
+				Estoque:      false,
+				Sistema:      false,
+			},
+			Push: models.PreferenciasCanalNotificacao{
+				AlertasClima: true,
+				Relatorios:   true,
+				Tarefas:      true,
+				Estoque:      true,
+				Sistema:      true,
+			},
+		},
+		IdiomaInterface: "pt-BR",
+		UnidadeMedida:   "metric",
+		TimezoneUsuario: "America/Sao_Paulo",
 	}
 
 	if err := DB.Create(&config).Error; err != nil {
@@ -747,7 +724,7 @@ func LogActivity(userID uuid.UUID, action, resourceType string, resourceID *uuid
 		activityLog["user_agent"],
 		activityLog["created_at"],
 	).Error; err != nil {
-		log.Printf("Failed to log activity: %v", err)
+		log.Printf("Error logging activity: %v", err)
 	}
 }
 
@@ -770,6 +747,7 @@ func GetUserActivityLogs(userID uuid.UUID, limit int, offset int) ([]map[string]
 	defer rows.Close()
 
 	for rows.Next() {
+		var log map[string]interface{}
 		var action, resourceType, description, ipAddress string
 		var resourceID *uuid.UUID
 		var createdAt time.Time
@@ -778,7 +756,7 @@ func GetUserActivityLogs(userID uuid.UUID, limit int, offset int) ([]map[string]
 			continue
 		}
 
-		log := map[string]interface{}{
+		log = map[string]interface{}{
 			"action":        action,
 			"resource_type": resourceType,
 			"resource_id":   resourceID,

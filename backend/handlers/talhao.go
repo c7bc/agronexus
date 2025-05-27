@@ -744,7 +744,7 @@ func GetPrevisaoSafra(c *gin.Context) {
 	// Adicionar riscos climáticos
 	var alertasAtivos int64
 	database.GetDB().Model(&models.AlertaClimatico{}).
-		Where("user_id = ? AND talhao_id = ? AND ativo = true", userID, talhaoID).
+		Where("user_id = ? AND ativo = true", userID).
 		Count(&alertasAtivos)
 
 	previsao["alertas_climaticos_ativos"] = alertasAtivos
@@ -824,10 +824,10 @@ func GetTalhaoCustos(c *gin.Context) {
 		return
 	}
 
-	// Buscar transações financeiras relacionadas
+	// Buscar transações financeiras relacionadas ao usuário que mencionem o talhão
 	var transacoes []models.FinanceiroTransacao
-	database.GetDB().Where("talhao_id = ? AND tipo = ?", talhaoID, "Despesa").
-		Order("data_vencimento DESC").
+	database.GetDB().Where("user_id = ? AND tipo = ? AND descricao LIKE ?", userID, "Despesa", "%"+talhao.Nome+"%").
+		Order("data_transacao DESC").
 		Find(&transacoes)
 
 	// Calcular totais por categoria
@@ -883,20 +883,19 @@ func AddTalhaoCusto(c *gin.Context) {
 	}
 
 	userUUID, _ := uuid.Parse(userID)
-	talhaoUUID, _ := uuid.Parse(talhaoID)
 
-	// Criar transação financeira
+	// Criar transação financeira com referência ao talhão na descrição
 	transacao := models.FinanceiroTransacao{
 		BaseModel: models.BaseModel{
 			ID: uuid.New(),
 		},
 		UserID:         userUUID,
-		TalhaoID:       &talhaoUUID,
 		Tipo:           "Despesa",
 		Categoria:      req.Categoria,
-		Descricao:      req.Descricao,
+		Descricao:      req.Descricao + " - Talhão: " + talhao.Nome,
 		Valor:          decimal.NewFromFloat(req.Valor),
-		DataVencimento: &req.Data,
+		DataTransacao:  req.Data,
+		DataVencimento: req.Data,
 		Status:         "Pago",
 	}
 

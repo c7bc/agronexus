@@ -211,7 +211,7 @@ func (ns *NotificationService) CheckTaskAlerts() error {
 			First(&existingAlert).Error
 
 		if err == gorm.ErrRecordNotFound {
-			// Calculate days since start date (DataInicio is time.Time, not *time.Time)
+			// Calculate days since start date
 			daysSince := int(time.Since(task.DataInicio).Hours() / 24)
 
 			err = ns.CreateNotification(NotificationRequest{
@@ -250,7 +250,7 @@ func (ns *NotificationService) CheckTaskAlerts() error {
 			First(&existingAlert).Error
 
 		if err == gorm.ErrRecordNotFound {
-			// Calculate days until start date (DataInicio is time.Time, not *time.Time)
+			// Calculate days until start date
 			daysUntil := int(time.Until(task.DataInicio).Hours() / 24)
 
 			err = ns.CreateNotification(NotificationRequest{
@@ -328,10 +328,8 @@ func (ns *NotificationService) CheckFinancialAlerts() error {
 			First(&existingAlert).Error
 
 		if err == gorm.ErrRecordNotFound {
-			var daysUntil int
-			if transaction.DataVencimento != nil {
-				daysUntil = int(time.Until(*transaction.DataVencimento).Hours() / 24)
-			}
+			// Calculate days until due date (DataVencimento is time.Time, not *time.Time)
+			daysUntil := int(time.Until(transaction.DataVencimento).Hours() / 24)
 
 			err = ns.CreateNotification(NotificationRequest{
 				UserID:   transaction.UserID.String(),
@@ -358,11 +356,114 @@ func (ns *NotificationService) CheckFinancialAlerts() error {
 
 // CheckWeatherAlerts checks weather conditions and creates alerts
 func (ns *NotificationService) CheckWeatherAlerts() error {
-	// This would typically integrate with the weather service
-	// For now, just placeholder logic
+	// Get all users to check weather alerts for their locations
+	var users []models.User
+	err := ns.db.Find(&users).Error
+	if err != nil {
+		return err
+	}
 
-	log.Println("Verificando alertas climáticos...")
-	// TODO: Implement weather alert logic based on weather data
+	// Get recent weather data for alert generation
+	var weatherData []models.DadosClimaticos
+	yesterday := time.Now().AddDate(0, 0, -1)
+	err = ns.db.Where("data_coleta >= ?", yesterday).Find(&weatherData).Error
+	if err != nil {
+		return err
+	}
+
+	// Process weather alerts for each user
+	for _, user := range users {
+		// Find user's weather data
+		var userWeatherData []models.DadosClimaticos
+		for _, data := range weatherData {
+			if data.UserID == user.ID {
+				userWeatherData = append(userWeatherData, data)
+			}
+		}
+
+		// Check for extreme conditions
+		for _, data := range userWeatherData {
+			// Check for extreme temperature
+			temp, _ := data.Temperatura.Float64()
+			if temp > 40.0 {
+				err = ns.createWeatherAlertIfNotExists(user.ID, "temperatura_extrema",
+					"Temperatura Extrema",
+					fmt.Sprintf("Temperatura muito alta registrada: %.1f°C", temp),
+					"alta")
+				if err != nil {
+					log.Printf("Erro ao criar alerta de temperatura: %v", err)
+				}
+			}
+
+			// Check for heavy rain
+			chuva, _ := data.Precipitacao.Float64()
+			if chuva > 50.0 {
+				err = ns.createWeatherAlertIfNotExists(user.ID, "chuva_forte",
+					"Chuva Forte",
+					fmt.Sprintf("Precipitação intensa registrada: %.1fmm", chuva),
+					"media")
+				if err != nil {
+					log.Printf("Erro ao criar alerta de chuva: %v", err)
+				}
+			}
+
+			// Check for strong winds
+			vento, _ := data.VelocidadeVento.Float64()
+			if vento > 60.0 {
+				err = ns.createWeatherAlertIfNotExists(user.ID, "vento_forte",
+					"Vento Forte",
+					fmt.Sprintf("Vento forte registrado: %.1f km/h", vento),
+					"alta")
+				if err != nil {
+					log.Printf("Erro ao criar alerta de vento: %v", err)
+				}
+			}
+
+			// Check for frost risk (low temperature + high humidity)
+			tempMin, _ := data.TemperaturaMin.Float64()
+			umidade, _ := data.Umidade.Float64()
+			if tempMin < 5.0 && umidade > 80.0 {
+				err = ns.createWeatherAlertIfNotExists(user.ID, "risco_geada",
+					"Risco de Geada",
+					fmt.Sprintf("Risco de geada: temperatura mínima %.1f°C e umidade %.1f%%", tempMin, umidade),
+					"alta")
+				if err != nil {
+					log.Printf("Erro ao criar alerta de geada: %v", err)
+				}
+			}
+		}
+	}
+
+	log.Println("Verificação de alertas climáticos concluída")
+	return nil
+}
+
+// createWeatherAlertIfNotExists creates a weather alert if it doesn't already exist
+func (ns *NotificationService) createWeatherAlertIfNotExists(userID uuid.UUID, alertType, title, message, priority string) error {
+	// Check if alert already exists for today
+	var existingAlert models.Notificacao
+	today := time.Now().Truncate(24 * time.Hour)
+	tomorrow := today.AddDate(0, 0, 1)
+
+	err := ns.db.Where("user_id = ? AND categoria = ? AND tipo = ? AND created_at BETWEEN ? AND ?",
+		userID, "clima", alertType, today, tomorrow).
+		First(&existingAlert).Error
+
+	if err == gorm.ErrRecordNotFound {
+		return ns.CreateNotification(NotificationRequest{
+			UserID:   userID.String(),
+			Type:     alertType,
+			Title:    title,
+			Message:  message,
+			Category: "clima",
+			Priority: priority,
+			Data: map[string]interface{}{
+				"alert_type": alertType,
+				"created_at": time.Now(),
+			},
+		})
+	}
+
 	return nil
 }
 
@@ -406,6 +507,7 @@ func (ns *NotificationService) SendWeatherAlert(userID uuid.UUID, alert map[stri
 		})
 		if err != nil {
 			log.Printf("Erro ao criar alerta climático: %v", err)
+			return err
 		}
 	}
 
@@ -448,4 +550,110 @@ func (ns *NotificationService) CleanupExpiredNotifications() error {
 
 	log.Printf("Removidas %d notificações expiradas", result.RowsAffected)
 	return nil
+}
+
+// DeleteNotification deletes a specific notification
+func (ns *NotificationService) DeleteNotification(notificationID string, userID string) error {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return fmt.Errorf("invalid user ID: %v", err)
+	}
+
+	nid, err := uuid.Parse(notificationID)
+	if err != nil {
+		return fmt.Errorf("invalid notification ID: %v", err)
+	}
+
+	result := ns.db.Where("id = ? AND user_id = ?", nid, uid).Delete(&models.Notificacao{})
+	if result.Error != nil {
+		return result.Error
+	}
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("notification not found or not owned by user")
+	}
+
+	return nil
+}
+
+// GetNotificationsByType returns notifications filtered by type
+func (ns *NotificationService) GetNotificationsByType(userID string, notificationType string, limit int) ([]models.Notificacao, error) {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid user ID: %v", err)
+	}
+
+	var notifications []models.Notificacao
+	query := ns.db.Where("user_id = ? AND tipo = ?", uid, notificationType)
+
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+
+	err = query.Order("created_at DESC").Find(&notifications).Error
+	return notifications, err
+}
+
+// GetNotificationsByCategory returns notifications filtered by category
+func (ns *NotificationService) GetNotificationsByCategory(userID string, category string, limit int) ([]models.Notificacao, error) {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid user ID: %v", err)
+	}
+
+	var notifications []models.Notificacao
+	query := ns.db.Where("user_id = ? AND categoria = ?", uid, category)
+
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+
+	err = query.Order("created_at DESC").Find(&notifications).Error
+	return notifications, err
+}
+
+// GetNotificationStats returns notification statistics for a user
+func (ns *NotificationService) GetNotificationStats(userID string) (map[string]interface{}, error) {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid user ID: %v", err)
+	}
+
+	stats := make(map[string]interface{})
+
+	// Total notifications
+	var total int64
+	ns.db.Model(&models.Notificacao{}).Where("user_id = ?", uid).Count(&total)
+	stats["total"] = total
+
+	// Unread notifications
+	var unread int64
+	ns.db.Model(&models.Notificacao{}).Where("user_id = ? AND lida = ?", uid, false).Count(&unread)
+	stats["unread"] = unread
+
+	// Notifications by category
+	var categoryStats []struct {
+		Categoria string `json:"categoria"`
+		Count     int64  `json:"count"`
+	}
+	ns.db.Model(&models.Notificacao{}).
+		Select("categoria, count(*) as count").
+		Where("user_id = ?", uid).
+		Group("categoria").
+		Scan(&categoryStats)
+	stats["by_category"] = categoryStats
+
+	// Notifications by priority
+	var priorityStats []struct {
+		Prioridade string `json:"prioridade"`
+		Count      int64  `json:"count"`
+	}
+	ns.db.Model(&models.Notificacao{}).
+		Select("prioridade, count(*) as count").
+		Where("user_id = ?", uid).
+		Group("prioridade").
+		Scan(&priorityStats)
+	stats["by_priority"] = priorityStats
+
+	return stats, nil
 }
