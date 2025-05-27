@@ -5,58 +5,505 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useProfile, useUpdateProfile } from "@/lib/hooks";
 import { useAuthStore } from "@/lib/store";
 import { isOffline, setOfflineData, getOfflineData } from "@/lib/pwa";
+import AuthService from "@/lib/services/auth.service";
+import type { User, ConfiguracaoUsuario, UpdateProfileRequest } from "@/lib/types";
 
-// Configuração de desenvolvimento
-const inDevelopment = true;
+export default function Configuracoes() {
+  const { user, updateUser } = useAuthStore();
+  const [activeTab, setActiveTab] = useState("perfil");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  
+  // Estados para edição de perfil
+  const [profileData, setProfileData] = useState<UpdateProfileRequest>({
+    name: "",
+    phone: "",
+    farm_name: "",
+    farm_address: "",
+    farm_area: 0,
+    farm_coordinates: "",
+  });
 
-// Dados simulados do usuário
-const usuario = {
-  nome: "João Silva",
-  email: "joao.silva@fazendacentral.com.br",
-  telefone: "+55 (11) 99999-9999",
-  cargo: "Proprietário",
-  plano: "Premium",
-  dataRegistro: "2023-06-15",
-  ultimoLogin: "2024-01-16T08:30:00"
-};
+  // Estados para configurações
+  const [notificationSettings, setNotificationSettings] = useState<ConfiguracaoUsuario["preferencias_notificacao"]>({
+    email: {
+      alertas_clima: true,
+      relatorios: true,
+      tarefas: false,
+      estoque: true,
+      sistema: true
+    },
+    sms: {
+      alertas_clima: true,
+      relatorios: false,
+      tarefas: false,
+      estoque: false,
+      sistema: false
+    },
+    push: {
+      alertas_clima: true,
+      relatorios: true,
+      tarefas: true,
+      estoque: true,
+      sistema: true
+    }
+  });
 
-const fazenda = {
-  nome: "Fazenda Central",
-  cnpj: "12.345.678/0001-90",
-  endereco: "Rodovia BR-163, Km 45",
-  cidade: "Sorriso",
-  estado: "MT",
-  cep: "78890-000",
-  areaTotal: 1250,
-  coordenadas: "-12.5464, -55.7153"
-};
+  // Estados para mudança de senha
+  const [passwordData, setPasswordData] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: ""
+  });
 
-const configuracaoNotificacoes = {
-  email: {
-    alertasClima: true,
-    relatorios: true,
-    tarefas: false,
-    estoque: true,
-    sistema: true
-  },
-  sms: {
-    alertasClima: true,
-    relatorios: false,
-    tarefas: false,
-    estoque: false,
-    sistema: false
-  },
-  push: {
-    alertasClima: true,
-    relatorios: true,
-    tarefas: true,
-    estoque: true,
-    sistema: true
-  }
-};
+  // Dados dos planos
+  const planos = [
+    {
+      nome: "Gratuito",
+      preco: 0,
+      recursos: [
+        "Até 3 talhões",
+        "Relatórios básicos",
+        "Suporte por email",
+        "5GB de armazenamento"
+      ],
+      atual: user?.plan === "Gratuito"
+    },
+    {
+      nome: "Premium",
+      preco: 149,
+      recursos: [
+        "Até 50 talhões",
+        "Relatórios avançados",
+        "Suporte prioritário",
+        "100GB de armazenamento",
+        "Integração com APIs",
+        "Alertas climáticos"
+      ],
+      atual: user?.plan === "Premium"
+    },
+    {
+      nome: "Enterprise",
+      preco: 299,
+      recursos: [
+        "Talhões ilimitados",
+        "Relatórios personalizados",
+        "Suporte 24/7",
+        "1TB de armazenamento",
+        "API completa",
+        "Análise avançada",
+        "Multi-usuários",
+        "Backup automático"
+      ],
+      atual: user?.plan === "Enterprise"
+    }
+  ];
+
+  // Carregar dados do perfil ao montar o componente
+  useEffect(() => {
+    loadProfileData();
+  }, [user]);
+
+  const loadProfileData = async () => {
+    try {
+      if (isOffline()) {
+        // Carregar dados offline
+        const offlineData = getOfflineData("userProfile");
+        if (offlineData) {
+          setProfileData(offlineData);
+        }
+        return;
+      }
+
+      if (user) {
+        const profile = await AuthService.getProfile();
+        setProfileData({
+          name: profile.user.name,
+          phone: profile.user.phone || "",
+          farm_name: profile.user.farm_name || "",
+          farm_address: profile.user.farm_address || "",
+          farm_area: profile.user.farm_area || 0,
+          farm_coordinates: profile.user.farm_coordinates || "",
+        });
+
+        if (profile.configuracao) {
+          setNotificationSettings(profile.configuracao.preferencias_notificacao);
+        }
+
+        // Salvar dados offline para uso futuro
+        setOfflineData("userProfile", profileData);
+      }
+    } catch (error) {
+      console.error("Erro ao carregar dados do perfil:", error);
+      setError("Erro ao carregar dados do perfil");
+    }
+  };
+
+  const handleUpdateProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      if (isOffline()) {
+        // Salvar alterações offline
+        setOfflineData("userProfile", profileData);
+        setSuccess("Dados salvos offline. Serão sincronizados quando conectar à internet.");
+        return;
+      }
+
+      const updatedUser = await AuthService.updateProfile(profileData);
+      updateUser(updatedUser);
+      setSuccess("Perfil atualizado com sucesso!");
+      
+      // Atualizar dados offline
+      setOfflineData("userProfile", profileData);
+    } catch (error: any) {
+      setError(error.message || "Erro ao atualizar perfil");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateNotifications = async () => {
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      if (isOffline()) {
+        // Salvar configurações offline
+        setOfflineData("notificationSettings", notificationSettings);
+        setSuccess("Configurações salvas offline. Serão sincronizadas quando conectar à internet.");
+        return;
+      }
+
+      await AuthService.updateNotificationSettings(notificationSettings);
+      setSuccess("Configurações de notificação atualizadas!");
+      
+      // Salvar offline
+      setOfflineData("notificationSettings", notificationSettings);
+    } catch (error: any) {
+      setError(error.message || "Erro ao atualizar configurações");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    if (passwordData.newPassword !== passwordData.confirmPassword) {
+      setError("Nova senha e confirmação não conferem");
+      setLoading(false);
+      return;
+    }
+
+    if (passwordData.newPassword.length < 6) {
+      setError("A nova senha deve ter pelo menos 6 caracteres");
+      setLoading(false);
+      return;
+    }
+
+    try {
+      if (isOffline()) {
+        setError("Não é possível alterar senha offline. Conecte-se à internet.");
+        return;
+      }
+
+      await AuthService.changePassword({
+        current_password: passwordData.currentPassword,
+        new_password: passwordData.newPassword
+      });
+
+      setSuccess("Senha alterada com sucesso!");
+      setPasswordData({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: ""
+      });
+    } catch (error: any) {
+      setError(error.message || "Erro ao alterar senha");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const tabs = [
+    { id: "perfil", nome: "Perfil", icon: "👤" },
+    { id: "notificacoes", nome: "Notificações", icon: "🔔" },
+    { id: "seguranca", nome: "Segurança", icon: "🔒" },
+    { id: "plano", nome: "Plano", icon: "💎" }
+  ];
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-bold">Configurações</h1>
+        {isOffline() && (
+          <Badge variant="outline" className="text-orange-600 border-orange-600">
+            Modo Offline
+          </Badge>
+        )}
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
+          {error}
+        </div>
+      )}
+
+      {success && (
+        <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded">
+          {success}
+        </div>
+      )}
+
+      {/* Tabs de navegação */}
+      <div className="flex space-x-1 rounded-xl bg-gray-100 p-1">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg font-medium transition-colors ${
+              activeTab === tab.id
+                ? "bg-white text-blue-600 shadow-sm"
+                : "text-gray-600 hover:text-gray-900"
+            }`}
+          >
+            <span>{tab.icon}</span>
+            <span>{tab.nome}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Conteúdo das tabs */}
+      {activeTab === "perfil" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Informações do Perfil</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleUpdateProfile} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">Nome Completo</label>
+                  <Input
+                    value={profileData.name}
+                    onChange={(e) => setProfileData({...profileData, name: e.target.value})}
+                    placeholder="Seu nome completo"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">Telefone</label>
+                  <Input
+                    value={profileData.phone}
+                    onChange={(e) => setProfileData({...profileData, phone: e.target.value})}
+                    placeholder="+55 (11) 99999-9999"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">Nome da Fazenda</label>
+                  <Input
+                    value={profileData.farm_name}
+                    onChange={(e) => setProfileData({...profileData, farm_name: e.target.value})}
+                    placeholder="Nome da sua fazenda"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">Área Total (hectares)</label>
+                  <Input
+                    type="number"
+                    value={profileData.farm_area}
+                    onChange={(e) => setProfileData({...profileData, farm_area: Number(e.target.value)})}
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Endereço da Fazenda</label>
+                <Input
+                  value={profileData.farm_address}
+                  onChange={(e) => setProfileData({...profileData, farm_address: e.target.value})}
+                  placeholder="Endereço completo da fazenda"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Coordenadas GPS</label>
+                <Input
+                  value={profileData.farm_coordinates}
+                  onChange={(e) => setProfileData({...profileData, farm_coordinates: e.target.value})}
+                  placeholder="-12.5464, -55.7153"
+                />
+              </div>
+              <Button type="submit" disabled={loading}>
+                {loading ? "Salvando..." : "Salvar Alterações"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {activeTab === "notificacoes" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Preferências de Notificação</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {Object.entries(notificationSettings).map(([channel, settings]) => (
+              <div key={channel}>
+                <h3 className="font-semibold mb-3 capitalize">
+                  {channel === "email" ? "📧 Email" : 
+                   channel === "sms" ? "📱 SMS" : 
+                   "🔔 Push Notifications"}
+                </h3>
+                <div className="space-y-2">
+                  {Object.entries(settings).map(([setting, enabled]) => (
+                    <label key={setting} className="flex items-center space-x-3">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={(e) => setNotificationSettings({
+                          ...notificationSettings,
+                          [channel]: {
+                            ...notificationSettings[channel as keyof typeof notificationSettings],
+                            [setting]: e.target.checked
+                          }
+                        })}
+                        className="rounded border-gray-300"
+                      />
+                      <span className="capitalize">
+                        {setting.replace(/_/g, " ").replace("alertas", "Alertas")}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <Button onClick={handleUpdateNotifications} disabled={loading}>
+              {loading ? "Salvando..." : "Salvar Configurações"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {activeTab === "seguranca" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Alterar Senha</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-2">Senha Atual</label>
+                <Input
+                  type="password"
+                  value={passwordData.currentPassword}
+                  onChange={(e) => setPasswordData({...passwordData, currentPassword: e.target.value})}
+                  placeholder="Digite sua senha atual"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Nova Senha</label>
+                <Input
+                  type="password"
+                  value={passwordData.newPassword}
+                  onChange={(e) => setPasswordData({...passwordData, newPassword: e.target.value})}
+                  placeholder="Digite a nova senha"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Confirmar Nova Senha</label>
+                <Input
+                  type="password"
+                  value={passwordData.confirmPassword}
+                  onChange={(e) => setPasswordData({...passwordData, confirmPassword: e.target.value})}
+                  placeholder="Confirme a nova senha"
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={loading || isOffline()}>
+                {loading ? "Alterando..." : "Alterar Senha"}
+              </Button>
+              {isOffline() && (
+                <p className="text-sm text-orange-600">
+                  Conecte-se à internet para alterar sua senha
+                </p>
+              )}
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {activeTab === "plano" && (
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Plano Atual</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xl font-semibold">{user?.plan || "Gratuito"}</h3>
+                  <p className="text-gray-600">
+                    {user?.created_at && `Membro desde ${new Date(user.created_at).toLocaleDateString("pt-BR")}`}
+                  </p>
+                </div>
+                <Badge variant="outline" className="text-green-600 border-green-600">
+                  Ativo
+                </Badge>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {planos.map((plano) => (
+              <Card key={plano.nome} className={plano.atual ? "border-blue-500 bg-blue-50" : ""}>
+                <CardHeader>
+                  <div className="flex items-center justify-between">
+                    <CardTitle>{plano.nome}</CardTitle>
+                    {plano.atual && (
+                      <Badge className="bg-blue-500 text-white">Atual</Badge>
+                    )}
+                  </div>
+                  <div className="text-3xl font-bold">
+                    {plano.preco === 0 ? "Grátis" : `R$ ${plano.preco}`}
+                    {plano.preco > 0 && <span className="text-base font-normal text-gray-600">/mês</span>}
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <ul className="space-y-2">
+                    {plano.recursos.map((recurso, index) => (
+                      <li key={index} className="flex items-start space-x-2">
+                        <span className="text-green-500 mt-1">✓</span>
+                        <span className="text-sm">{recurso}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {!plano.atual && (
+                    <Button className="w-full mt-4" disabled={isOffline()}>
+                      {isOffline() ? "Indisponível Offline" : "Fazer Upgrade"}
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const planos = [
   {

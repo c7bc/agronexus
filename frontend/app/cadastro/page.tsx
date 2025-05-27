@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/lib/store";
-import { setOfflineData, isOffline } from "@/lib/pwa";
+import { isOffline, setOfflineData } from "@/lib/pwa";
+import AuthService from "@/lib/services/auth.service";
+import type { RegisterRequest } from "@/lib/types";
 
 // Dados dos planos
 const planos = {
   free: {
-    nome: "Free",
+    nome: "Gratuito",
     preco: 0,
     hectares: 10,
     funcionalidades: [
@@ -28,7 +30,7 @@ const planos = {
     preco: 99,
     hectares: 100,
     funcionalidades: [
-      "Todas as funcionalidades Free",
+      "Todas as funcionalidades Gratuito",
       "Marketplace completo",
       "Relatórios avançados",
       "Irrigação inteligente",
@@ -56,9 +58,15 @@ export default function CadastroPage() {
   const [planoSelecionado, setPlanoSelecionado] = useState("free");
   const [carregando, setCarregando] = useState(false);
   const router = useRouter();
-  const { register } = useAuthStore();
+  const { register, isAuthenticated } = useAuthStore();
 
-  // Dados do formulário
+  // Redirecionar se já autenticado
+  useEffect(() => {
+    if (isAuthenticated) {
+      router.push("/dashboard");
+    }
+  }, [isAuthenticated, router]);
+
   const [dadosPessoais, setDadosPessoais] = useState({
     nome: "",
     email: "",
@@ -80,26 +88,31 @@ export default function CadastroPage() {
   });
 
   const handleCadastro = async () => {
+    if (dadosPessoais.senha !== dadosPessoais.confirmarSenha) {
+      alert("As senhas não coincidem!");
+      return;
+    }
+
     setCarregando(true);
     
     try {
-      // Preparar dados para registro
-      const userData = {
+      const userData: RegisterRequest = {
         name: dadosPessoais.nome,
         email: dadosPessoais.email,
         password: dadosPessoais.senha,
         phone: dadosPessoais.telefone,
+        plan: planos[planoSelecionado as keyof typeof planos].nome as "Gratuito" | "Premium" | "Enterprise",
         farm_name: dadosFazenda.nomeFazenda,
-        farm_address: `${dadosFazenda.endereco}, ${dadosFazenda.cidade}, ${dadosFazenda.estado}`,
-        farm_area: parseFloat(dadosFazenda.areaTotal),
-        plan: planos[planoSelecionado as keyof typeof planos].nome
+        farm_address: `${dadosFazenda.endereco}, ${dadosFazenda.cidade}, ${dadosFazenda.estado} - ${dadosFazenda.cep}`,
+        farm_area: parseFloat(dadosFazenda.areaTotal) || 0,
+        farm_coordinates: "",
       };
 
       if (isOffline()) {
-        // Salvar dados offline para sincronização posterior
+        // Modo offline - salvar para sincronização posterior via ElectricSQL
         setOfflineData('pending_registration', userData);
         
-        // Salvar dados da sessão localmente
+        // Simular login offline
         localStorage.setItem("agronexus_user", JSON.stringify({
           email: dadosPessoais.email,
           nome: dadosPessoais.nome,
@@ -112,14 +125,17 @@ export default function CadastroPage() {
         
         alert("Sem conexão. Dados salvos para sincronização posterior.");
       } else {
-        // Registrar via backend real
+        // Registrar via backend real usando AuthService
+        const response = await AuthService.register(userData);
+        
+        // Usar o store para login após registro
         await register(userData);
       }
       
       router.push("/dashboard");
-    } catch (error) {
+    } catch (error: any) {
       console.error("Erro no cadastro:", error);
-      alert("Erro ao realizar cadastro. Tente novamente.");
+      alert(error?.message || "Erro ao realizar cadastro. Tente novamente.");
     } finally {
       setCarregando(false);
     }
