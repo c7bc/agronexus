@@ -7,7 +7,9 @@ import TarefaService, { TarefaFilters, CreateTarefaRequest, UpdateTarefaRequest 
 import { ClimaService, IrrigacaoService, CreateSistemaIrrigacaoRequest, UpdateSistemaIrrigacaoRequest, CreateRegistroIrrigacaoRequest } from './services/clima.service';
 import AuthService, { UpdateProfileRequest, ChangePasswordRequest } from './services/auth.service';
 import DashboardService from './services/dashboard.service';
-import { initElectric, getElectric, syncData, setElectricData, getElectricData, generateId } from './electric';
+import RelatorioService, { RelatorioFilters, CreateRelatorioRequest, Relatorio } from './services/relatorio.service';
+import { initElectric, getElectric, syncData, setElectricData, getElectricData, generateId, Electric } from './electric';
+import apiClient from './api-client';
 import {
   Talhao,
   ItemEstoque,
@@ -17,9 +19,7 @@ import {
   PrevisaoClima,
   SistemaIrrigacao,
   RegistroIrrigacao,
-  AlertaClimatico,
-  User,
-  PaginatedResponse
+  User
 } from './types';
 
 // Hook para verificar conectividade e ElectricSQL
@@ -47,7 +47,6 @@ export const useOnlineStatus = () => {
 
     checkElectricConnection();
     
-    // Verificar periodicamente
     const interval = setInterval(checkElectricConnection, 30000);
     
     return () => clearInterval(interval);
@@ -55,6 +54,22 @@ export const useOnlineStatus = () => {
 
   return isOnline && isElectricConnected;
 };
+
+// Define types for Electric's db and table keys
+type AppElectricDatabase = NonNullable<Electric>['db'];
+type AppTableKey = keyof AppElectricDatabase;
+
+// Interface para tabelas do ElectricSQL
+interface ElectricTable {
+  createMany?: (params: { data: Record<string, unknown>[]; skipDuplicates?: boolean }) => Promise<{ count: number }>;
+  upsert?: (params: { where: { id: string }; update: Record<string, unknown>; create: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+  findMany?: (params?: { where?: Record<string, unknown>; orderBy?: Record<string, string> }) => Promise<Record<string, unknown>[]>;
+  findFirst?: (params?: { where?: Record<string, unknown>; orderBy?: Record<string, string> }) => Promise<Record<string, unknown> | null>;
+  create?: (params: { data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+  update?: (params: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+  delete?: (params: { where: Record<string, unknown> }) => Promise<Record<string, unknown>>;
+  count?: (params?: { where?: Record<string, unknown> }) => Promise<number>;
+}
 
 // Utility hook para operações offline-first com ElectricSQL
 const useOfflineFirst = <T>(
@@ -69,43 +84,51 @@ const useOfflineFirst = <T>(
       const electric = getElectric();
       
       try {
-        // Tentar operação online primeiro
         if (navigator.onLine) {
           const result = await onlineOperation();
           
-          // Salvar no ElectricSQL se disponível
           if (electric && tableName && result) {
-            try {
-              if (Array.isArray(result)) {
-                // Para arrays, usar createMany
-                const dataArray = (result as any)?.data || result;
-                if (Array.isArray(dataArray) && dataArray.length > 0) {
-                  await electric.db[tableName].createMany({
-                    data: dataArray.map((item: any) => ({
-                      ...item,
-                      synced: true,
-                      updated_at: new Date()
-                    })),
-                    skipDuplicates: true
-                  });
+            const table = electric.db[tableName as AppTableKey] as unknown as ElectricTable; 
+            if (!table) {
+              console.warn(`Table ${tableName} not found in ElectricSQL db object.`);
+            } else {
+              try {
+                if (Array.isArray(result)) {
+                  const dataArray = (result as { data?: unknown[] })?.data || result;
+                  if (Array.isArray(dataArray) && dataArray.length > 0) {
+                    if (typeof table.createMany === 'function') {
+                      await table.createMany({
+                        data: dataArray.map((item: unknown) => ({
+                          ...(item as Record<string, unknown>),
+                          synced: true,
+                          updated_at: new Date()
+                        })),
+                        skipDuplicates: true
+                      });
+                    } else {
+                       console.warn(`createMany method not found on table ${tableName}`);
+                    }
+                  }
+                } else {
+                  const item = result as Record<string, unknown> & { id?: string | number };
+                  if (item.id) {
+                    if (typeof table.upsert === 'function') {
+                      await table.upsert({
+                        where: { id: String(item.id) }, 
+                        update: { ...item, synced: true, updated_at: new Date() },
+                        create: { ...item, id: String(item.id), synced: true, created_at: new Date(), updated_at: new Date() }
+                      });
+                    } else {
+                      console.warn(`upsert method not found on table ${tableName}`);
+                    }
+                  }
                 }
-              } else {
-                // Para objetos únicos, usar upsert
-                const item = result as any;
-                if (item.id) {
-                  await electric.db[tableName].upsert({
-                    where: { id: item.id },
-                    update: { ...item, synced: true, updated_at: new Date() },
-                    create: { ...item, synced: true, created_at: new Date(), updated_at: new Date() }
-                  });
-                }
+              } catch (electricError) {
+                console.warn('Erro ao salvar no ElectricSQL:', electricError);
               }
-            } catch (electricError) {
-              console.warn('Erro ao salvar no ElectricSQL:', electricError);
             }
           }
           
-          // Cache adicional se necessário
           if (cacheKey) {
             await setElectricData(cacheKey, result);
           }
@@ -115,31 +138,37 @@ const useOfflineFirst = <T>(
           throw new Error('Offline mode');
         }
       } catch (error) {
-        // Fallback para ElectricSQL
         if (electric && tableName) {
-          try {
-            const offlineData = await electric.db[tableName].findMany({
-              orderBy: { updated_at: 'desc' }
-            });
-            
-            if (offlineData && offlineData.length > 0) {
-              // Retornar dados no formato esperado
-              return {
-                data: offlineData,
-                pagination: {
-                  page: 1,
-                  limit: offlineData.length,
-                  total: offlineData.length,
-                  total_pages: 1
+          const table = electric.db[tableName as AppTableKey] as unknown as ElectricTable; 
+          if (!table) {
+            console.warn(`Table ${tableName} not found for offline fallback.`);
+          } else {
+            try {
+              if (typeof table.findMany === 'function') {
+                const offlineData = await table.findMany({
+                  orderBy: { updated_at: 'desc' }
+                });
+                
+                if (offlineData && (offlineData as unknown[]).length > 0) {
+                  return {
+                    data: offlineData,
+                    pagination: {
+                      page: 1,
+                      limit: (offlineData as unknown[]).length,
+                      total: (offlineData as unknown[]).length,
+                      total_pages: 1
+                    }
+                  } as T;
                 }
-              } as T;
+              } else {
+                 console.warn(`findMany method not found on table ${tableName}`);
+              }
+            } catch (electricError) {
+              console.warn('Erro ao buscar dados offline:', electricError);
             }
-          } catch (electricError) {
-            console.warn('Erro ao buscar dados offline:', electricError);
           }
         }
         
-        // Cache secundário
         if (cacheKey) {
           const cachedData = await getElectricData<T>(cacheKey);
           if (cachedData) {
@@ -150,9 +179,9 @@ const useOfflineFirst = <T>(
         throw error;
       }
     },
-    staleTime: 2 * 60 * 1000, // 2 minutos
-    retry: (failureCount, error: any) => {
-      if (error?.status === 401 || error?.status === 403) return false;
+    staleTime: 2 * 60 * 1000,
+    retry: (failureCount, error: unknown) => {
+      if ((error as { status?: number })?.status === 401 || (error as { status?: number })?.status === 403) return false;
       return failureCount < 3;
     },
   });
@@ -171,23 +200,30 @@ const useOfflineFirstMutation = <TData, TVariables>(
       const electric = getElectric();
       
       try {
-        // Tentar operação online
         if (navigator.onLine) {
           const result = await mutationFn(variables);
           
-          // Salvar no ElectricSQL
           if (electric && tableName && result) {
-            try {
-              const item = result as any;
-              if (item.id) {
-                await electric.db[tableName].upsert({
-                  where: { id: item.id },
-                  update: { ...item, synced: true, updated_at: new Date() },
-                  create: { ...item, synced: true, created_at: new Date(), updated_at: new Date() }
-                });
+            const table = electric.db[tableName as AppTableKey] as unknown as ElectricTable; 
+            if (!table) {
+              console.warn(`Table ${tableName} not found.`);
+            } else {
+              try {
+                const item = result as Record<string, unknown> & { id?: string | number };
+                if (item.id) {
+                  if (typeof table.upsert === 'function') {
+                    await table.upsert({
+                      where: { id: String(item.id) },
+                      update: { ...item, synced: true, updated_at: new Date() },
+                      create: { ...item, id: String(item.id), synced: true, created_at: new Date(), updated_at: new Date() }
+                    });
+                  } else {
+                    console.warn(`upsert method not found on table ${tableName}`);
+                  }
+                }
+              } catch (electricError) {
+                console.warn('Erro ao salvar mutação no ElectricSQL:', electricError);
               }
-            } catch (electricError) {
-              console.warn('Erro ao salvar mutação no ElectricSQL:', electricError);
             }
           }
           
@@ -196,33 +232,47 @@ const useOfflineFirstMutation = <TData, TVariables>(
           throw new Error('Offline mode');
         }
       } catch (error) {
-        // Operação offline
         if (electric && tableName) {
+          const table = electric.db[tableName as AppTableKey] as unknown as ElectricTable; 
+          if (!table) {
+            console.warn(`Table ${tableName} not found for offline mutation.`);
+            throw error;
+          }
           try {
             const localId = generateId();
+            const variablesObject = typeof variables === 'object' && variables !== null ? variables : {};
             const localData = {
-              ...(variables as any),
+              ...(variablesObject as Record<string, unknown>),
               id: localId,
               synced: false,
               created_at: new Date(),
               updated_at: new Date()
             };
             
-            await electric.db[tableName].create({
-              data: localData
-            });
+            if (typeof table.create === 'function') {
+              await table.create({
+                data: localData
+              });
+            } else {
+              console.warn(`create method not found on table ${tableName}`);
+              throw new Error(`Create method not available for table ${tableName}`);
+            }
             
-            // Salvar operação pendente para sync posterior
-            await electric.db.pending_operations.create({
-              data: {
-                id: generateId(),
-                table_name: tableName,
-                operation: 'CREATE',
-                data: JSON.stringify(variables),
-                synced: false,
-                created_at: new Date()
-              }
-            });
+            const pendingOpsTable = electric.db.pending_operations as unknown as ElectricTable | undefined;
+            if (pendingOpsTable && typeof pendingOpsTable.create === 'function') {
+              await pendingOpsTable.create({
+                data: {
+                  id: generateId(),
+                  table_name: tableName,
+                  operation: 'CREATE',
+                  data: JSON.stringify(variables),
+                  synced: false,
+                  created_at: new Date()
+                }
+              });
+            } else {
+               console.warn('pending_operations table or create method not found.');
+            }
             
             return localData as TData;
           } catch (electricError) {
@@ -235,18 +285,16 @@ const useOfflineFirstMutation = <TData, TVariables>(
       }
     },
     onSuccess: () => {
-      // Invalidar queries relacionadas
       if (invalidateKeys) {
         invalidateKeys.forEach(key => {
           queryClient.invalidateQueries({ queryKey: key });
         });
       }
       
-      // Trigger sync se online
       if (navigator.onLine) {
         setTimeout(() => {
-          syncData().catch(error => 
-            console.warn('Sync automático falhou:', error)
+          syncData().catch(syncError => 
+            console.warn('Sync automático falhou:', syncError)
           );
         }, 1000);
       }
@@ -289,7 +337,7 @@ export const useChangePassword = () => {
 // Hooks de Talhões
 export const useTalhoes = (filters: TalhaoFilters = {}) => {
   return useOfflineFirst(
-    ['talhoes', filters],
+    ['talhoes', JSON.stringify(filters)],
     () => TalhaoService.list(filters),
     'talhoes',
     `talhoes_${JSON.stringify(filters)}`
@@ -306,12 +354,15 @@ export const useTalhao = (id: string) => {
         if (navigator.onLine) {
           const result = await TalhaoService.getById(id);
           
-          if (electric && result) {
-            await electric.db.talhoes.upsert({
-              where: { id: result.id },
-              update: { ...result, synced: true, updated_at: new Date() },
-              create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
-            });
+          if (electric && result && electric.db.talhoes) {
+            const table = electric.db.talhoes as unknown as ElectricTable;
+            if (table.upsert) {
+              await table.upsert({
+                where: { id: result.id },
+                update: { ...result, synced: true, updated_at: new Date() },
+                create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
+              });
+            }
           }
           
           return result;
@@ -319,13 +370,16 @@ export const useTalhao = (id: string) => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          const offlineData = await electric.db.talhoes.findFirst({
-            where: { id }
-          });
-          
-          if (offlineData) {
-            return offlineData as Talhao;
+        if (electric && electric.db.talhoes) {
+          const table = electric.db.talhoes as unknown as ElectricTable;
+          if (table.findFirst) {
+            const offlineData = await table.findFirst({
+              where: { id }
+            });
+            
+            if (offlineData) {
+              return offlineData as unknown as Talhao;
+            }
           }
         }
         
@@ -346,8 +400,6 @@ export const useCreateTalhao = () => {
 };
 
 export const useUpdateTalhao = () => {
-  const queryClient = useQueryClient();
-  
   return useOfflineFirstMutation<Talhao, { id: string; data: UpdateTalhaoRequest }>(
     ({ id, data }) => TalhaoService.update(id, data),
     'talhoes',
@@ -366,10 +418,13 @@ export const useDeleteTalhao = () => {
         if (navigator.onLine) {
           const result = await TalhaoService.delete(id);
           
-          if (electric) {
-            await electric.db.talhoes.delete({
-              where: { id }
-            });
+          if (electric && electric.db.talhoes) {
+            const table = electric.db.talhoes as unknown as ElectricTable;
+            if (table.delete) {
+              await table.delete({
+                where: { id }
+              });
+            }
           }
           
           return result;
@@ -377,24 +432,29 @@ export const useDeleteTalhao = () => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          // Marcar como deletado localmente
-          await electric.db.talhoes.update({
-            where: { id },
-            data: { deleted: true, synced: false, updated_at: new Date() }
-          });
+        if (electric && electric.db.talhoes && electric.db.pending_operations) {
+          const talhoesTable = electric.db.talhoes as unknown as ElectricTable;
+          const pendingOpsTable = electric.db.pending_operations as unknown as ElectricTable;
           
-          // Salvar operação pendente
-          await electric.db.pending_operations.create({
-            data: {
-              id: generateId(),
-              table_name: 'talhoes',
-              operation: 'DELETE',
-              data: JSON.stringify({ id }),
-              synced: false,
-              created_at: new Date()
-            }
-          });
+          if (talhoesTable.update) {
+            await talhoesTable.update({
+              where: { id },
+              data: { deleted: true, synced: false, updated_at: new Date() }
+            });
+          }
+          
+          if (pendingOpsTable.create) {
+            await pendingOpsTable.create({
+              data: {
+                id: generateId(),
+                table_name: 'talhoes',
+                operation: 'DELETE',
+                data: JSON.stringify({ id }),
+                synced: false,
+                created_at: new Date()
+              }
+            });
+          }
           
           return { message: 'Talhão excluído (pendente sync)' };
         }
@@ -413,7 +473,7 @@ export const useTalhaoStats = () => {
   return useOfflineFirst(
     ['talhao-stats'],
     () => TalhaoService.getStats(),
-    undefined,
+    undefined, // No specific table for stats, handled by service
     'talhao-stats'
   );
 };
@@ -421,7 +481,7 @@ export const useTalhaoStats = () => {
 // Hooks de Estoque
 export const useEstoque = (filters: EstoqueFilters = {}) => {
   return useOfflineFirst(
-    ['estoque', filters],
+    ['estoque', JSON.stringify(filters)],
     () => EstoqueService.list(filters),
     'estoque_itens',
     `estoque_${JSON.stringify(filters)}`
@@ -438,12 +498,15 @@ export const useItemEstoque = (id: string) => {
         if (navigator.onLine) {
           const result = await EstoqueService.getById(id);
           
-          if (electric && result) {
-            await electric.db.estoque_itens.upsert({
-              where: { id: result.id },
-              update: { ...result, synced: true, updated_at: new Date() },
-              create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
-            });
+          if (electric && result && electric.db.estoque_itens) {
+            const table = electric.db.estoque_itens as unknown as ElectricTable;
+            if (table.upsert) {
+              await table.upsert({
+                where: { id: result.id },
+                update: { ...result, synced: true, updated_at: new Date() },
+                create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
+              });
+            }
           }
           
           return result;
@@ -451,13 +514,16 @@ export const useItemEstoque = (id: string) => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          const offlineData = await electric.db.estoque_itens.findFirst({
-            where: { id }
-          });
-          
-          if (offlineData) {
-            return offlineData as ItemEstoque;
+        if (electric && electric.db.estoque_itens) {
+          const table = electric.db.estoque_itens as unknown as ElectricTable;
+          if (table.findFirst) {
+            const offlineData = await table.findFirst({
+              where: { id }
+            });
+            
+            if (offlineData) {
+              return offlineData as unknown as ItemEstoque;
+            }
           }
         }
         
@@ -496,10 +562,13 @@ export const useDeleteItemEstoque = () => {
         if (navigator.onLine) {
           const result = await EstoqueService.delete(id);
           
-          if (electric) {
-            await electric.db.estoque_itens.delete({
-              where: { id }
-            });
+          if (electric && electric.db.estoque_itens) {
+            const table = electric.db.estoque_itens as unknown as ElectricTable;
+            if (table.delete) {
+              await table.delete({
+                where: { id }
+              });
+            }
           }
           
           return result;
@@ -507,22 +576,29 @@ export const useDeleteItemEstoque = () => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          await electric.db.estoque_itens.update({
-            where: { id },
-            data: { deleted: true, synced: false, updated_at: new Date() }
-          });
+        if (electric && electric.db.estoque_itens && electric.db.pending_operations) {
+          const estoqueTable = electric.db.estoque_itens as unknown as ElectricTable;
+          const pendingOpsTable = electric.db.pending_operations as unknown as ElectricTable;
           
-          await electric.db.pending_operations.create({
-            data: {
-              id: generateId(),
-              table_name: 'estoque_itens',
-              operation: 'DELETE',
-              data: JSON.stringify({ id }),
-              synced: false,
-              created_at: new Date()
-            }
-          });
+          if (estoqueTable.update) {
+            await estoqueTable.update({
+              where: { id },
+              data: { deleted: true, synced: false, updated_at: new Date() }
+            });
+          }
+          
+          if (pendingOpsTable.create) {
+            await pendingOpsTable.create({
+              data: {
+                id: generateId(),
+                table_name: 'estoque_itens',
+                operation: 'DELETE',
+                data: JSON.stringify({ id }),
+                synced: false,
+                created_at: new Date()
+              }
+            });
+          }
           
           return { message: 'Item excluído (pendente sync)' };
         }
@@ -545,9 +621,9 @@ export const useCreateMovimentacaoEstoque = () => {
   );
 };
 
-export const useMovimentacoesEstoque = (filters: any = {}) => {
+export const useMovimentacoesEstoque = (filters: Record<string, unknown> = {}) => {
   return useOfflineFirst(
-    ['movimentacoes-estoque', filters],
+    ['movimentacoes-estoque', JSON.stringify(filters)],
     () => EstoqueService.listMovimentacoes(filters),
     'movimentacoes_estoque',
     `movimentacoes_${JSON.stringify(filters)}`
@@ -567,7 +643,7 @@ export const useEstoqueAlertas = () => {
   return useOfflineFirst(
     ['estoque-alertas'],
     () => EstoqueService.getAlertas(),
-    undefined,
+    undefined, // Alertas might be computed or from a specific alerts table
     'estoque-alertas'
   );
 };
@@ -575,7 +651,7 @@ export const useEstoqueAlertas = () => {
 // Hooks de Tarefas
 export const useTarefas = (filters: TarefaFilters = {}) => {
   return useOfflineFirst(
-    ['tarefas', filters],
+    ['tarefas', JSON.stringify(filters)],
     () => TarefaService.list(filters),
     'tarefas',
     `tarefas_${JSON.stringify(filters)}`
@@ -592,12 +668,15 @@ export const useTarefa = (id: string) => {
         if (navigator.onLine) {
           const result = await TarefaService.getById(id);
           
-          if (electric && result) {
-            await electric.db.tarefas.upsert({
-              where: { id: result.id },
-              update: { ...result, synced: true, updated_at: new Date() },
-              create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
-            });
+          if (electric && result && electric.db.tarefas) {
+            const table = electric.db.tarefas as unknown as ElectricTable;
+            if (table.upsert) {
+              await table.upsert({
+                where: { id: result.id },
+                update: { ...result, synced: true, updated_at: new Date() },
+                create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
+              });
+            }
           }
           
           return result;
@@ -605,13 +684,16 @@ export const useTarefa = (id: string) => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          const offlineData = await electric.db.tarefas.findFirst({
-            where: { id }
-          });
-          
-          if (offlineData) {
-            return offlineData as Tarefa;
+        if (electric && electric.db.tarefas) {
+          const table = electric.db.tarefas as unknown as ElectricTable;
+          if (table.findFirst) {
+            const offlineData = await table.findFirst({
+              where: { id }
+            });
+            
+            if (offlineData) {
+              return offlineData as unknown as Tarefa;
+            }
           }
         }
         
@@ -640,8 +722,6 @@ export const useUpdateTarefa = () => {
 };
 
 export const useUpdateTarefaStatus = () => {
-  const queryClient = useQueryClient();
-  
   return useOfflineFirstMutation<Tarefa, { id: string; status: string; observacao?: string }>(
     ({ id, status, observacao }) => TarefaService.updateStatus(id, status, observacao),
     'tarefas',
@@ -660,10 +740,13 @@ export const useDeleteTarefa = () => {
         if (navigator.onLine) {
           const result = await TarefaService.delete(id);
           
-          if (electric) {
-            await electric.db.tarefas.delete({
-              where: { id }
-            });
+          if (electric && electric.db.tarefas) {
+            const table = electric.db.tarefas as unknown as ElectricTable;
+            if (table.delete) {
+              await table.delete({
+                where: { id }
+              });
+            }
           }
           
           return result;
@@ -671,22 +754,29 @@ export const useDeleteTarefa = () => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          await electric.db.tarefas.update({
-            where: { id },
-            data: { deleted: true, synced: false, updated_at: new Date() }
-          });
+        if (electric && electric.db.tarefas && electric.db.pending_operations) {
+          const tarefasTable = electric.db.tarefas as unknown as ElectricTable;
+          const pendingOpsTable = electric.db.pending_operations as unknown as ElectricTable;
           
-          await electric.db.pending_operations.create({
-            data: {
-              id: generateId(),
-              table_name: 'tarefas',
-              operation: 'DELETE',
-              data: JSON.stringify({ id }),
-              synced: false,
-              created_at: new Date()
-            }
-          });
+          if (tarefasTable.update) {
+            await tarefasTable.update({
+              where: { id },
+              data: { deleted: true, synced: false, updated_at: new Date() }
+            });
+          }
+          
+          if (pendingOpsTable.create) {
+            await pendingOpsTable.create({
+              data: {
+                id: generateId(),
+                table_name: 'tarefas',
+                operation: 'DELETE',
+                data: JSON.stringify({ id }),
+                synced: false,
+                created_at: new Date()
+              }
+            });
+          }
           
           return { message: 'Tarefa excluída (pendente sync)' };
         }
@@ -704,9 +794,9 @@ export const useDeleteTarefa = () => {
 // Hooks de Dashboard
 export const useDashboardData = (dias: number = 30) => {
   return useOfflineFirst(
-    ['dashboard-data', dias],
+    ['dashboard-data', String(dias)],
     () => DashboardService.getDashboardData(dias),
-    undefined,
+    undefined, // Dashboard data is complex, not a single table
     `dashboard_data_${dias}`
   );
 };
@@ -742,7 +832,7 @@ export const useDashboardRelatorios = () => {
   return useOfflineFirst(
     ['dashboard-relatorios'],
     () => DashboardService.getRelatoriosDisponiveis(),
-    'relatorios',
+    'relatorios', // Assumes relatorios table is used for caching
     'dashboard_relatorios'
   );
 };
@@ -806,17 +896,20 @@ export const useClimaAtual = (coordenadas?: string) => {
         if (navigator.onLine) {
           const result = await ClimaService.getDadosAtuais(coordenadas);
           
-          if (electric && result) {
-            await electric.db.dados_climaticos.create({
-              data: {
-                id: generateId(),
-                ...result,
-                coordenadas: coordenadas || '',
-                synced: true,
-                created_at: new Date(),
-                updated_at: new Date()
-              }
-            });
+          if (electric && result && electric.db.dados_clima) {
+            const table = electric.db.dados_clima as unknown as ElectricTable;
+            if (table.create) {
+              await table.create({
+                data: {
+                  ...result,
+                  id: result.id || generateId(), // Ensure ID
+                  coordenadas: coordenadas || '',
+                  synced: true,
+                  created_at: new Date(),
+                  updated_at: new Date()
+                }
+              });
+            }
           }
           
           return result;
@@ -824,22 +917,25 @@ export const useClimaAtual = (coordenadas?: string) => {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          const offlineData = await electric.db.dados_climaticos.findFirst({
-            where: { coordenadas: coordenadas || '' },
-            orderBy: { created_at: 'desc' }
-          });
-          
-          if (offlineData) {
-            return offlineData as DadosClima;
+        if (electric && electric.db.dados_clima) {
+          const table = electric.db.dados_clima as unknown as ElectricTable;
+          if (table.findFirst) {
+            const offlineData = await table.findFirst({
+              where: { coordenadas: coordenadas || '' },
+              orderBy: { created_at: 'desc' }
+            });
+            
+            if (offlineData) {
+              return offlineData as unknown as DadosClima;
+            }
           }
         }
         
         throw error;
       }
     },
-    staleTime: 15 * 60 * 1000, // 15 minutos
-    refetchInterval: 30 * 60 * 1000, // Refetch a cada 30 minutos
+    staleTime: 15 * 60 * 1000, 
+    refetchInterval: 30 * 60 * 1000, 
   });
 };
 
@@ -847,40 +943,35 @@ export const usePrevisaoClima = (dias: number = 7, coordenadas?: string) => {
   return useQuery({
     queryKey: ['previsao-clima', dias, coordenadas],
     queryFn: async (): Promise<PrevisaoClima[]> => {
-      const electric = getElectric();
-      
       try {
         if (navigator.onLine) {
           const result = await ClimaService.getPrevisao(dias, coordenadas);
           
-          if (electric && result) {
-            // Salvar previsão no cache
-            await setElectricData(`previsao_${dias}_${coordenadas || 'default'}`, result);
-          }
+          // Salvar previsão no cache (localStorage via setElectricData)
+          await setElectricData(`previsao_${dias}_${coordenadas || 'default'}`, result);
           
           return result;
         } else {
           throw new Error('Offline mode');
         }
       } catch (error) {
-        if (electric) {
-          const cachedData = await getElectricData<PrevisaoClima[]>(`previsao_${dias}_${coordenadas || 'default'}`);
-          if (cachedData) {
-            return cachedData;
-          }
+        // Fallback to localStorage cache
+        const cachedData = await getElectricData<PrevisaoClima[]>(`previsao_${dias}_${coordenadas || 'default'}`);
+        if (cachedData) {
+          return cachedData;
         }
         
         throw error;
       }
     },
-    staleTime: 30 * 60 * 1000, // 30 minutos
-    refetchInterval: 60 * 60 * 1000, // Refetch a cada hora
+    staleTime: 30 * 60 * 1000, 
+    refetchInterval: 60 * 60 * 1000, 
   });
 };
 
 export const useRelatorios = (filters: RelatorioFilters = {}) => {
   return useOfflineFirst(
-    ['relatorios', filters],
+    ['relatorios', JSON.stringify(filters)],
     () => RelatorioService.list(filters),
     'relatorios',
     `relatorios_${JSON.stringify(filters)}`
@@ -891,6 +982,7 @@ export const useRelatorio = (id: string) => {
   return useQuery({
     queryKey: ['relatorio', id],
     queryFn: async (): Promise<Relatorio> => {
+      // RelatorioService.getById might need offline handling similar to useTalhao
       return RelatorioService.getById(id);
     },
     enabled: !!id,
@@ -902,15 +994,15 @@ export const useCreateRelatorio = () => {
   return useOfflineFirstMutation<Relatorio, CreateRelatorioRequest>(
     (data) => RelatorioService.create(data),
     'relatorios',
-    [['relatorios'], ['dashboard-stats']]
+    [['relatorios'], ['dashboard-relatorios']] // Corrected from dashboard-stats
   );
 };
 
-export const useKPIs = (filters: any = {}) => {
+export const useKPIs = (filters: Record<string, unknown> = {}) => {
   return useOfflineFirst(
-    ['kpis', filters],
-    () => apiClient.get('/relatorios/kpis', { params: filters }),
-    'kpis',
+    ['kpis', JSON.stringify(filters)],
+    () => apiClient.get('/relatorios/kpis', { params: filters }), // This returns Promise<AxiosResponse<any>>
+    'kpis', // Assuming a 'kpis' table or cache key structure
     `kpis_${JSON.stringify(filters)}`
   );
 };
@@ -924,13 +1016,12 @@ export const useAlertasClimaticos = () => {
   );
 };
 
-// Alias para compatibilidade
 export const useAlertas = useAlertasClimaticos;
 
 // Hooks de Irrigação
 export const useSistemasIrrigacao = (talhao_id?: string) => {
   return useOfflineFirst(
-    ['sistemas-irrigacao', talhao_id],
+    ['sistemas-irrigacao', talhao_id || 'all'],
     () => IrrigacaoService.listSistemas(talhao_id),
     'sistemas_irrigacao',
     `sistemas_irrigacao_${talhao_id || 'all'}`
@@ -957,7 +1048,7 @@ export const useCreateRegistroIrrigacao = () => {
   return useOfflineFirstMutation<RegistroIrrigacao, CreateRegistroIrrigacaoRequest>(
     (data) => IrrigacaoService.createRegistro(data),
     'registros_irrigacao',
-    [['sistemas-irrigacao'], ['irrigacao-stats']]
+    [['sistemas-irrigacao'], ['irrigacao-stats']] // Assuming these keys need invalidation
   );
 };
 
@@ -965,7 +1056,7 @@ export const useRecomendacoesIrrigacao = () => {
   return useOfflineFirst(
     ['recomendacoes-irrigacao'],
     () => IrrigacaoService.getRecomendacoes(),
-    undefined,
+    undefined, // Recomendations are likely computed
     'recomendacoes-irrigacao'
   );
 };
@@ -989,7 +1080,6 @@ export const useSyncData = () => {
       return { message: 'Sincronização concluída' };
     },
     onSuccess: () => {
-      // Invalidar todas as queries para forçar refetch com dados atualizados
       queryClient.invalidateQueries();
     },
   });
@@ -1004,12 +1094,15 @@ export const useSyncStatus = () => {
   useEffect(() => {
     const checkSyncStatus = async () => {
       const electric = getElectric();
-      if (electric) {
+      if (electric && electric.db.pending_operations) {
         try {
-          const pending = await electric.db.pending_operations.count({
-            where: { synced: false }
-          });
-          setPendingOperations(pending);
+          const pendingOpsTable = electric.db.pending_operations as unknown as ElectricTable;
+          if (pendingOpsTable.count) {
+            const pending = await pendingOpsTable.count({
+              where: { synced: false }
+            });
+            setPendingOperations(pending);
+          }
         } catch (error) {
           console.warn('Erro ao verificar operações pendentes:', error);
         }
@@ -1017,7 +1110,7 @@ export const useSyncStatus = () => {
     };
 
     checkSyncStatus();
-    const interval = setInterval(checkSyncStatus, 10000); // Verificar a cada 10s
+    const interval = setInterval(checkSyncStatus, 10000);
 
     return () => clearInterval(interval);
   }, []);

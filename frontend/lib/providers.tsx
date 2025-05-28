@@ -3,9 +3,9 @@
 import React, { useState, useEffect, createContext, useContext } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { useAppStore, useAuthStore } from './store';
-import { initElectric, getElectric, syncData } from './electric';
-import type { Electric } from '../generated/client';
+import { useAppStore } from './store';
+import { initElectric, syncData } from './electric';
+import type { Electric } from './electric';
 
 interface ElectricContextType {
   electric: Electric | null;
@@ -36,9 +36,8 @@ function ElectricProvider({ children }: ElectricProviderProps) {
   const [isConnected, setIsConnected] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('disconnected');
   const { setElectricStatus } = useAppStore();
-  const { checkAuth } = useAuthStore();
 
-  const initializeElectric = async () => {
+  const initializeElectric = React.useCallback(async () => {
     if (electric || isInitialized) return;
 
     setConnectionStatus('connecting');
@@ -53,24 +52,15 @@ function ElectricProvider({ children }: ElectricProviderProps) {
       setConnectionStatus('connected');
       
       console.log('✅ ElectricSQL inicializado com sucesso');
-      
-      // Configurar listeners de mudanças
-      electricInstance.notifier.subscribeToDataChanges((notification) => {
-        console.log('🔄 Dados alterados no ElectricSQL:', notification);
-        // Trigger refresh das queries quando houver mudanças
-        if (typeof window !== 'undefined' && window.queryClient) {
-          window.queryClient.invalidateQueries();
-        }
-      });
 
     } catch (error) {
       console.error('❌ Erro ao inicializar ElectricSQL:', error);
       setConnectionStatus('error');
       setElectricStatus(false);
     }
-  };
+  }, [electric, isInitialized, setElectricStatus]);
 
-  const syncNow = async () => {
+  const syncNow = React.useCallback(async () => {
     if (!electric || !navigator.onLine) {
       console.warn('⚠️ Não é possível sincronizar: ElectricSQL não disponível ou offline');
       return;
@@ -84,7 +74,7 @@ function ElectricProvider({ children }: ElectricProviderProps) {
       console.error('❌ Erro na sincronização:', error);
       throw error;
     }
-  };
+  }, [electric]);
 
   // Auto-inicializar quando possível
   useEffect(() => {
@@ -106,10 +96,8 @@ function ElectricProvider({ children }: ElectricProviderProps) {
           }
         }
       }
-    };
-
-    autoInit();
-  }, []);
+    };      autoInit();
+  }, [initializeElectric]);
 
   // Monitor de conectividade
   useEffect(() => {
@@ -147,7 +135,7 @@ function ElectricProvider({ children }: ElectricProviderProps) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [electric, isConnected, setElectricStatus]);
+  }, [electric, isConnected, setElectricStatus, syncNow]);
 
   // Verificar conexão periodicamente
   useEffect(() => {
@@ -194,8 +182,9 @@ export function AppProviders({ children }: AppProvidersProps) {
           queries: {
             staleTime: 1000 * 60 * 5, // 5 minutos
             gcTime: 1000 * 60 * 30, // 30 minutos
-            retry: (failureCount, error: any) => {
-              if (error?.status === 401 || error?.status === 403 || error?.status === 404) {
+            retry: (failureCount, error: unknown) => {
+              const errorWithStatus = error as { status?: number };
+              if (errorWithStatus?.status === 401 || errorWithStatus?.status === 403 || errorWithStatus?.status === 404) {
                 return false;
               }
               return failureCount < 3;
@@ -204,8 +193,9 @@ export function AppProviders({ children }: AppProvidersProps) {
             refetchOnReconnect: 'always',
           },
           mutations: {
-            retry: (failureCount, error: any) => {
-              if (error?.status && error.status >= 400 && error.status < 500) {
+            retry: (failureCount, error: unknown) => {
+              const errorWithStatus = error as { status?: number };
+              if (errorWithStatus?.status && errorWithStatus.status >= 400 && errorWithStatus.status < 500) {
                 return false;
               }
               return failureCount < 2;
@@ -216,19 +206,15 @@ export function AppProviders({ children }: AppProvidersProps) {
   );
 
   const { setOnlineStatus, syncAllData } = useAppStore();
-  const { checkAuth } = useAuthStore();
 
   // Disponibilizar queryClient globalmente para ElectricSQL
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      (window as any).queryClient = queryClient;
+      (window as Window & { queryClient?: unknown }).queryClient = queryClient;
     }
   }, [queryClient]);
 
   useEffect(() => {
-    // Verificar autenticação ao carregar
-    checkAuth();
-
     // Configurar listeners de conectividade
     const handleOnline = async () => {
       setOnlineStatus(true);
@@ -258,7 +244,7 @@ export function AppProviders({ children }: AppProvidersProps) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [setOnlineStatus, checkAuth, queryClient, syncAllData]);
+  }, [setOnlineStatus, queryClient, syncAllData]);
 
   return (
     <ElectricProvider>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,6 @@ import {
   Download, 
   FileText, 
   TrendingUp, 
-  TrendingDown, 
   Activity,
   Droplets,
   DollarSign,
@@ -26,23 +25,29 @@ import {
   Target,
   AlertCircle,
   RefreshCw,
-  Calendar,
   BarChart3,
-  Users,
   MapPin,
   Clock,
   Thermometer,
   CloudRain,
   Wind,
-  Eye,
   CheckCircle,
   XCircle,
   Pause,
-  Plus,
   ArrowUp,
   ArrowDown,
   Minus
 } from "lucide-react";
+
+// Define RelatorioItem interface based on usage if not already globally available
+interface RelatorioItem {
+  id: string;
+  nome: string;
+  data_geracao: string;
+  status: string;
+  // Add other properties if they exist and are used
+}
+
 
 export default function Dashboard() {
   const [selectedPeriod, setSelectedPeriod] = useState(30);
@@ -51,10 +56,10 @@ export default function Dashboard() {
   // Hooks para dados do dashboard
   const isOnline = useOnlineStatus();
   const { data: dashboardData, isLoading: dashboardLoading, error: dashboardError, refetch: refetchDashboard } = useDashboardData(selectedPeriod);
-  const { data: kpis, isLoading: kpisLoading } = useDashboardKPIs();
+  const { data: kpis } = useDashboardKPIs();
   const { data: metrics, isLoading: metricsLoading } = useDashboardMetrics();
-  const { data: custos, isLoading: custosLoading } = useDashboardCustos();
-  const { data: relatorios, isLoading: relatoriosLoading } = useDashboardRelatorios();
+  const { data: custos } = useDashboardCustos();
+  const { data: relatorios } = useDashboardRelatorios(); // Assuming this returns RelatorioItem[]
   const gerarRelatorioMutation = useGerarRelatorio();
   const syncMutation = useDashboardSync();
 
@@ -80,7 +85,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleDownloadRelatorio = async (relatorio: any) => {
+  const handleDownloadRelatorio = async (relatorio: { nome: string }) => {
     if (!isOnline) {
       alert("Não é possível fazer download offline. Conecte-se à internet.");
       return;
@@ -238,7 +243,7 @@ export default function Dashboard() {
       </div>
 
       {/* Error state */}
-      {dashboardError && (
+      {Boolean(dashboardError) && (
         <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-3 rounded-lg">
           <div className="flex">
             <AlertCircle className="h-5 w-5 mr-2 mt-0.5" />
@@ -475,7 +480,7 @@ export default function Dashboard() {
                         {dashboardData.clima.recomendacoes.slice(0, 3).map((rec, index) => (
                           <li key={index} className="text-sm text-gray-600 flex items-start">
                             <span className="text-green-500 mr-2">•</span>
-                            {rec}
+                            <span>{typeof rec === 'string' ? rec : String(rec)}</span>
                           </li>
                         ))}
                       </ul>
@@ -844,7 +849,7 @@ export default function Dashboard() {
           <CardContent>
             {relatorios && relatorios.length > 0 ? (
               <div className="space-y-3">
-                {relatorios.slice(0, 4).map((relatorio) => (
+                {relatorios.slice(0, 4).map((relatorio: RelatorioItem) => (
                   <div key={relatorio.id} className="flex items-center justify-between p-3 border rounded-lg hover:bg-gray-50 transition-colors">
                     <div className="flex-1">
                       <h4 className="font-semibold text-sm">{relatorio.nome}</h4>

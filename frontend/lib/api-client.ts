@@ -5,7 +5,7 @@ import { getElectric, syncData, setElectricData, getElectricData, generateId } f
 class ApiClient {
   private client: AxiosInstance;
   private token: string | null = null;
-  private retryQueue: Array<() => Promise<any>> = [];
+  private retryQueue: Array<() => Promise<unknown>> = [];
   private isRefreshing = false;
 
   constructor() {
@@ -75,18 +75,20 @@ class ApiClient {
     }
   }
 
-  private shouldTriggerSync(config: any): boolean {
+  private shouldTriggerSync(config: AxiosRequestConfig): boolean {
     // Trigger sync apenas para operações de escrita
-    return ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase());
+    return ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase() || '');
   }
 
-  private async handleUnauthorized(originalRequest: any) {
+  private async handleUnauthorized(originalRequest: AxiosRequestConfig & { _retry?: boolean }) {
     if (this.isRefreshing) {
       // Adicionar à fila de retry
       return new Promise((resolve, reject) => {
         this.retryQueue.push(async () => {
           try {
-            originalRequest.headers.Authorization = `Bearer ${this.token}`;
+            if (originalRequest.headers) {
+              originalRequest.headers.Authorization = `Bearer ${this.token}`;
+            }
             const response = await this.client(originalRequest);
             resolve(response);
           } catch (error) {
@@ -109,7 +111,9 @@ class ApiClient {
       this.retryQueue = [];
 
       // Retry request original
-      originalRequest.headers.Authorization = `Bearer ${newToken}`;
+      if (originalRequest.headers) {
+        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+      }
       return this.client(originalRequest);
 
     } catch (refreshError) {
@@ -121,7 +125,7 @@ class ApiClient {
     }
   }
 
-  private async handleOfflineError(originalRequest: any): Promise<any> {
+  private async handleOfflineError(originalRequest: AxiosRequestConfig): Promise<AxiosResponse> {
     const electric = getElectric();
     if (!electric) {
       throw new Error('Sem conexão e ElectricSQL não disponível');
@@ -143,22 +147,23 @@ class ApiClient {
             headers: {},
             config: originalRequest,
             request: originalRequest
-          };
+          } as AxiosResponse;
         }
       }
 
       // Para operações de escrita, salvar localmente para sync posterior
-      if (['post', 'put', 'patch', 'delete'].includes(originalRequest.method?.toLowerCase())) {
+      if (['post', 'put', 'patch', 'delete'].includes(originalRequest.method?.toLowerCase() || '')) {
         return this.handleOfflineWrite(originalRequest);
       }
 
       throw new Error('Dados não disponíveis offline');
     } catch (error) {
-      throw new Error(`Operação offline falhou: ${error.message}`);
+      const errorMessage = error instanceof Error ? error.message : 'Operação offline falhou';
+      throw new Error(`Operação offline falhou: ${errorMessage}`);
     }
   }
 
-  private async handleOfflineWrite(originalRequest: any): Promise<any> {
+  private async handleOfflineWrite(originalRequest: AxiosRequestConfig): Promise<AxiosResponse> {
     const electric = getElectric();
     if (!electric) {
       throw new Error('ElectricSQL não disponível para operação offline');
@@ -192,15 +197,16 @@ class ApiClient {
         headers: {},
         config: originalRequest,
         request: originalRequest
-      };
+      } as AxiosResponse;
 
       return mockResponse;
     } catch (error) {
-      throw new Error(`Falha ao salvar operação offline: ${error.message}`);
+      const errorMessage = error instanceof Error ? error.message : 'Falha ao salvar operação offline';
+      throw new Error(`Falha ao salvar operação offline: ${errorMessage}`);
     }
   }
 
-  private generateCacheKey(config: any): string {
+  private generateCacheKey(config: AxiosRequestConfig): string {
     const url = config.url;
     const params = config.params ? JSON.stringify(config.params) : '';
     return `${url}_${params}`;
@@ -231,12 +237,23 @@ class ApiClient {
     }
   }
 
-  private formatError(error: any): ApiError {
+  private formatError(error: unknown): ApiError {
+    // Type guard to check if error has axios response structure
+    const hasResponse = (err: unknown): err is { response: { data?: { error?: string; message?: string; details?: unknown }; status?: number } } => {
+      return typeof err === 'object' && err !== null && 'response' in err;
+    };
+    
+    const hasMessage = (err: unknown): err is { message: string } => {
+      return typeof err === 'object' && err !== null && 'message' in err;
+    };
+
     return {
-      error: error.response?.data?.error || 'Erro desconhecido',
-      message: error.response?.data?.message || error.message,
-      details: error.response?.data?.details,
-      status: error.response?.status,
+      error: hasResponse(error) ? error.response?.data?.error || 'Erro desconhecido' : 'Erro desconhecido',
+      message: hasResponse(error) ? 
+        error.response?.data?.message || (hasMessage(error) ? error.message : 'Erro desconhecido') :
+        hasMessage(error) ? error.message : 'Erro desconhecido',
+      details: hasResponse(error) ? error.response?.data?.details : undefined,
+      status: hasResponse(error) ? error.response?.status : undefined,
       offline: !navigator.onLine
     };
   }
@@ -341,17 +358,17 @@ class ApiClient {
     );
   }
 
-  async post<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
+  async post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     const response = await this.client.post<T>(url, data, config);
     return response.data;
   }
 
-  async put<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
+  async put<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     const response = await this.client.put<T>(url, data, config);
     return response.data;
   }
 
-  async patch<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
+  async patch<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     const response = await this.client.patch<T>(url, data, config);
     return response.data;
   }
@@ -408,16 +425,21 @@ class ApiClient {
 
       for (const op of pendingOps) {
         try {
+          const method = op.method as string;
+          const url = op.url as string;
+          const data = typeof op.data === 'string' ? JSON.parse(op.data) : op.data;
+          const headers = typeof op.headers === 'string' ? JSON.parse(op.headers) : op.headers;
+          
           await this.client({
-            method: op.method,
-            url: op.url,
-            data: JSON.parse(op.data),
-            headers: JSON.parse(op.headers)
-          });
+            method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+            url,
+            data,
+            headers
+          } as AxiosRequestConfig);
 
           // Marcar como sincronizado
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: op.id as string },
             data: { synced: true }
           });
 

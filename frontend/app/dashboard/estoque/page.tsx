@@ -126,10 +126,10 @@ export default function EstoquePage() {
       setShowAddForm(false);
       resetNewItemForm();
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Erro",
-        description: error?.message || "Erro ao adicionar item",
+        description: error instanceof Error ? error.message : "Erro ao adicionar item",
         variant: "destructive",
       });
     }
@@ -155,10 +155,10 @@ export default function EstoquePage() {
       setSelectedItem(null);
       setEditItem({});
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Erro",
-        description: error?.message || "Erro ao atualizar item",
+        description: error instanceof Error ? error.message : "Erro ao atualizar item",
         variant: "destructive",
       });
     }
@@ -178,10 +178,10 @@ export default function EstoquePage() {
       });
       
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Erro",
-        description: error?.message || "Erro ao excluir item",
+        description: error instanceof Error ? error.message : "Erro ao excluir item",
         variant: "destructive",
       });
     }
@@ -231,10 +231,10 @@ export default function EstoquePage() {
       setSelectedItem(null);
       resetMovimentacaoForm();
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Erro",
-        description: error?.message || "Erro ao registrar movimentação",
+        description: error instanceof Error ? error.message : "Erro ao registrar movimentação",
         variant: "destructive",
       });
     }
@@ -1007,7 +1007,7 @@ export default function EstoquePage() {
                     <select
                       id="edit_categoria"
                       value={editItem.categoria || ""}
-                      onChange={(e) => setEditItem({ ...editItem, categoria: e.target.value })}
+                      onChange={(e) => setEditItem({ ...editItem, categoria: e.target.value as ItemEstoque['categoria'] })}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
                     >
                       <option value="">Selecione uma categoria</option>
@@ -1016,7 +1016,11 @@ export default function EstoquePage() {
                       <option value="Defensivos">Defensivos</option>
                       <option value="Ferramentas">Ferramentas</option>
                       <option value="Equipamentos">Equipamentos</option>
-                      <option value="Combustíveis">Combustíveis</option>
+                      <option value="Combustível">Combustível</option>
+                      <option value="Medicamentos Veterinários">Medicamentos Veterinários</option>
+                      <option value="Ração">Ração</option>
+                      <option value="Materiais de Construção">Materiais de Construção</option>
+                      <option value="Outros">Outros</option>
                     </select>
                   </div>
                   
@@ -1129,11 +1133,12 @@ export default function EstoquePage() {
                     <select
                       id="edit_status"
                       value={editItem.status || ""}
-                      onChange={(e) => setEditItem({ ...editItem, status: e.target.value })}
+                      onChange={(e) => setEditItem({ ...editItem, status: e.target.value as ItemEstoque['status'] })}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
                     >
                       <option value="Disponível">Disponível</option>
                       <option value="Reservado">Reservado</option>
+                      <option value="Vencido">Vencido</option>
                       <option value="Esgotado">Esgotado</option>
                     </select>
                   </div>

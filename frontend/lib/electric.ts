@@ -1,38 +1,338 @@
 "use client";
 
-import { ElectricDatabase, electrify } from 'electric-sql/wa-sqlite';
-import { Electric, schema } from '../generated/client';
+import { useState, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
-interface ElectricConfig {
-  url: string;
-  auth: {
-    token: () => string | null;
-  };
+// Tipos para ElectricSQL
+interface ElectricTable<T = Record<string, unknown>> {
+  findMany: (params?: QueryParams) => Promise<T[]>;
+  findFirst: (params?: QueryParams) => Promise<T | null>;
+  create: (params: CreateParams<T>) => Promise<T>;
+  createMany: (params: CreateManyParams<T>) => Promise<{ count: number }>;
+  update: (params: UpdateParams<T>) => Promise<T>;
+  updateMany: (params: UpdateManyParams<T>) => Promise<{ count: number }>;
+  upsert: (params: UpsertParams<T>) => Promise<T>;
+  delete: (params: DeleteParams) => Promise<T>;
+  deleteMany: (params: DeleteManyParams) => Promise<{ count: number }>;
+  count: (params?: CountParams) => Promise<number>;
 }
+
+interface QueryParams {
+  where?: Record<string, unknown>;
+  orderBy?: Record<string, string>;
+  take?: number;
+  skip?: number;
+  include?: Record<string, boolean>;
+}
+
+interface CreateParams<T> {
+  data: Omit<T, 'id' | 'created_at' | 'updated_at'>;
+}
+
+interface CreateManyParams<T> {
+  data: Array<Omit<T, 'id' | 'created_at' | 'updated_at'>>;
+}
+
+interface UpdateParams<T> {
+  where: { id: string };
+  data: Partial<Omit<T, 'id' | 'created_at' | 'updated_at'>>;
+}
+
+interface UpdateManyParams<T> {
+  where?: Record<string, unknown>;
+  data: Partial<Omit<T, 'id' | 'created_at' | 'updated_at'>>;
+}
+
+interface UpsertParams<T> {
+  where: { id: string };
+  create: Omit<T, 'id' | 'created_at' | 'updated_at'>;
+  update: Partial<Omit<T, 'id' | 'created_at' | 'updated_at'>>;
+}
+
+interface DeleteParams {
+  where: { id: string };
+}
+
+interface DeleteManyParams {
+  where?: Record<string, unknown>;
+}
+
+interface CountParams {
+  where?: Record<string, unknown>;
+}
+
+export interface Electric {
+  isConnected: boolean;
+  db: {
+    financeiro_transacoes: ElectricTable;
+    user: ElectricTable;
+    usuarios: ElectricTable;
+    talhao: ElectricTable;
+    talhoes: ElectricTable;
+    item_estoque: ElectricTable;
+    estoque_itens: ElectricTable;
+    movimentacao_estoque: ElectricTable;
+    tarefa: ElectricTable;
+    tarefas: ElectricTable;
+    sistema_irrigacao: ElectricTable;
+    sistemas_irrigacao: ElectricTable;    // Added for compatibility
+    registro_irrigacao: ElectricTable;
+    registros_irrigacao: ElectricTable;   // Added for compatibility
+    programacoes_irrigacao: ElectricTable; // Added for irrigation scheduling
+    dados_clima: ElectricTable;
+    previsoes_clima: ElectricTable;       // Added for weather forecasts
+    alertas_climaticos: ElectricTable;    // Added for weather alerts
+    relatorio: ElectricTable;
+    relatorios: ElectricTable;
+    transacao_financeira: ElectricTable;
+    configuracao_usuario: ElectricTable;
+    cache_data: ElectricTable;
+    pending_operations: ElectricTable;
+  };
+  connect: () => Promise<void>;
+  disconnect: () => Promise<void>;
+  sync: () => Promise<void>;
+}
+
+// interface ElectricConfig {
+//   url: string;
+//   auth: {
+//     token: () => string | null;
+//   };
+// }
 
 let electric: Electric | null = null;
 let isInitializing = false;
 
-// Configuração do ElectricSQL
-const ELECTRIC_CONFIG: ElectricConfig = {
-  url: process.env.NEXT_PUBLIC_ELECTRIC_URL || 'ws://localhost:5133',
-  auth: {
-    token: () => {
-      if (typeof window !== 'undefined') {
-        const userData = localStorage.getItem('agronexus_user');
-        if (userData) {
-          try {
-            const parsed = JSON.parse(userData);
-            return parsed.token || null;
-          } catch {
-            return null;
+// Configuração do ElectricSQL (será usada quando integrarmos o ElectricSQL real)
+// const ELECTRIC_CONFIG: ElectricConfig = {
+//   url: process.env.NEXT_PUBLIC_ELECTRIC_URL || 'ws://localhost:5133',
+//   auth: {
+//     token: () => {
+//       if (typeof window !== 'undefined') {
+//         const userData = localStorage.getItem('agronexus_user');
+//         if (userData) {
+//           try {
+//             const parsed = JSON.parse(userData);
+//             return parsed.token || null;
+//           } catch {
+//             return null;
+//           }
+//         }
+//       }
+//       return null;
+//     },
+//   },
+// };
+
+// Mock implementation até o ElectricSQL real estar disponível
+const createMockElectric = (): Electric => {
+  const createTableAPI = (): ElectricTable => ({
+    findMany: async (params?: QueryParams) => {
+      const baseKey = 'electric_findMany';
+      const key = params?.where ? `${baseKey}_${JSON.stringify(params.where)}` : baseKey;
+      const cached = localStorage.getItem(`electric_cache_${key}`);
+      return cached ? JSON.parse(cached) : [];
+    },
+    
+    findFirst: async (params?: QueryParams) => {
+      const baseKey = 'electric_findFirst';
+      const key = params?.where ? `${baseKey}_${JSON.stringify(params.where)}` : baseKey;
+      const cached = localStorage.getItem(`electric_cache_${key}`);
+      const data = cached ? JSON.parse(cached) : null;
+      return Array.isArray(data) ? data[0] : data;
+    },
+    
+    create: async (params: CreateParams<Record<string, unknown>>) => {
+      const item = { 
+        ...params.data, 
+        id: uuidv4(),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      const cacheKey = `electric_cache_${item.id}`;
+      localStorage.setItem(cacheKey, JSON.stringify(item));
+      return item;
+    },
+    
+    createMany: async (params: CreateManyParams<Record<string, unknown>>) => {
+      const items = params.data.map((item) => ({
+        ...item,
+        id: uuidv4(),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      }));
+      
+      items.forEach((item) => {
+        const cacheKey = `electric_cache_${item.id}`;
+        localStorage.setItem(cacheKey, JSON.stringify(item));
+      });
+      
+      return { count: items.length };
+    },
+    
+    update: async (params: UpdateParams<Record<string, unknown>>) => {
+      const id = params.where.id;
+      const cacheKey = `electric_cache_${id}`;
+      const existing = localStorage.getItem(cacheKey);
+      
+      if (existing) {
+        const updated = { 
+          ...JSON.parse(existing), 
+          ...params.data,
+          updated_at: new Date().toISOString()
+        };
+        localStorage.setItem(cacheKey, JSON.stringify(updated));
+        return updated;
+      }
+      throw new Error(`Record with id ${id} not found`);
+    },
+    
+    updateMany: async (params: UpdateManyParams<Record<string, unknown>>) => {
+      let count = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith('electric_cache_')) {
+          const existing = localStorage.getItem(key);
+          if (existing) {
+            const item = JSON.parse(existing);
+            // Simple matching logic for mock
+            const matches = !params.where || Object.keys(params.where).every(
+              k => item[k] === params.where![k]
+            );
+            if (matches) {
+              const updated = { 
+                ...item, 
+                ...params.data,
+                updated_at: new Date().toISOString()
+              };
+              localStorage.setItem(key, JSON.stringify(updated));
+              count++;
+            }
           }
         }
       }
-      return null;
+      return { count };
     },
-  },
+    
+    upsert: async (params: UpsertParams<Record<string, unknown>>) => {
+      const id = params.where.id;
+      const cacheKey = `electric_cache_${id}`;
+      const existing = localStorage.getItem(cacheKey);
+      
+      if (existing) {
+        const updated = { 
+          ...JSON.parse(existing), 
+          ...params.update,
+          updated_at: new Date().toISOString()
+        };
+        localStorage.setItem(cacheKey, JSON.stringify(updated));
+        return updated;
+      } else {
+        const created = { 
+          ...params.create, 
+          id,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        localStorage.setItem(cacheKey, JSON.stringify(created));
+        return created;
+      }
+    },
+    
+    delete: async (params: DeleteParams) => {
+      const id = params.where.id;
+      const cacheKey = `electric_cache_${id}`;
+      const existing = localStorage.getItem(cacheKey);
+      
+      if (existing) {
+        localStorage.removeItem(cacheKey);
+        return JSON.parse(existing);
+      }
+      throw new Error(`Record with id ${id} not found`);
+    },
+    
+    deleteMany: async (params: DeleteManyParams) => {
+      let count = 0;
+      const keysToDelete: string[] = [];
+      
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith('electric_cache_')) {
+          const existing = localStorage.getItem(key);
+          if (existing) {
+            const item = JSON.parse(existing);
+            // Simple matching logic for mock
+            const matches = !params.where || Object.keys(params.where).every(
+              k => item[k] === params.where![k]
+            );
+            if (matches) {
+              keysToDelete.push(key);
+              count++;
+            }
+          }
+        }
+      }
+      
+      keysToDelete.forEach(key => localStorage.removeItem(key));
+      return { count };
+    },
+    
+    count: async () => {
+      // Simular contagem baseada no localStorage
+      let count = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith('electric_cache_')) {
+          count++;
+        }
+      }
+      return count;
+    }
+  });
+
+  return {
+    isConnected: navigator.onLine,
+    
+    connect: async () => {
+      console.log('🔌 Mock ElectricSQL conectado');
+    },
+    
+    disconnect: async () => {
+      console.log('🔌 Mock ElectricSQL desconectado');
+    },
+    
+    sync: async () => {
+      console.log('🔄 Mock sync executado');
+    },
+    
+    db: {
+      user: createTableAPI(),
+      usuarios: createTableAPI(),
+      talhao: createTableAPI(),
+      talhoes: createTableAPI(),
+      item_estoque: createTableAPI(),
+      estoque_itens: createTableAPI(),
+      movimentacao_estoque: createTableAPI(),
+      tarefa: createTableAPI(),
+      tarefas: createTableAPI(),
+      sistema_irrigacao: createTableAPI(),
+      registro_irrigacao: createTableAPI(),
+      dados_clima: createTableAPI(),
+      relatorio: createTableAPI(),
+      relatorios: createTableAPI(),
+      transacao_financeira: createTableAPI(),
+      configuracao_usuario: createTableAPI(),
+      cache_data: createTableAPI(),
+      pending_operations: createTableAPI(),
+      financeiro_transacoes: createTableAPI(),
+      sistemas_irrigacao: createTableAPI(),
+      registros_irrigacao: createTableAPI(),
+      programacoes_irrigacao: createTableAPI(),
+      previsoes_clima: createTableAPI(),
+      alertas_climaticos: createTableAPI()
+    }
+  };
 };
 
 // Inicializar ElectricSQL
@@ -52,74 +352,24 @@ export const initElectric = async (): Promise<Electric> => {
   isInitializing = true;
 
   try {
-    console.log('🔌 Inicializando ElectricSQL...');
+    console.log('🔌 Inicializando ElectricSQL (Mock)...');
     
-    // Criar conexão com banco local
-    const conn = await ElectricDatabase.init('agronexus.db');
+    // Por enquanto, usar implementação mock
+    electric = createMockElectric();
     
-    // Obter token de autenticação
-    const token = ELECTRIC_CONFIG.auth.token();
-    if (!token) {
-      throw new Error('Token de autenticação não encontrado');
-    }
-
-    // Eletrificar a conexão
-    electric = await electrify(conn, schema, {
-      auth: {
-        token,
-      },
-      url: ELECTRIC_CONFIG.url,
-      timeout: 10000,
-    });
-
-    // Conectar ao servidor ElectricSQL
     await electric.connect();
     
-    console.log('✅ ElectricSQL conectado com sucesso');
-    
-    // Configurar sincronização automática
-    await setupAutoSync();
+    console.log('✅ ElectricSQL (Mock) inicializado com sucesso');
     
     return electric;
   } catch (error) {
     console.error('❌ Erro ao inicializar ElectricSQL:', error);
-    electric = null;
-    throw error;
+    
+    // Fallback para implementação básica
+    electric = createMockElectric();
+    return electric;
   } finally {
     isInitializing = false;
-  }
-};
-
-// Configurar sincronização automática
-const setupAutoSync = async () => {
-  if (!electric) return;
-
-  try {
-    // Sincronizar tabelas principais
-    await electric.sync.syncTables([
-      'usuarios',
-      'talhoes', 
-      'estoque_itens',
-      'movimentacoes_estoque',
-      'tarefas',
-      'dados_climaticos',
-      'sistemas_irrigacao',
-      'configuracoes_usuario'
-    ]);
-
-    console.log('📊 Tabelas sincronizadas');
-
-    // Configurar listeners de mudanças
-    electric.notifier.subscribeToDataChanges((notification) => {
-      console.log('🔄 Dados alterados:', notification);
-      // Invalidar queries do React Query quando houver mudanças
-      if (typeof window !== 'undefined' && window.queryClient) {
-        window.queryClient.invalidateQueries();
-      }
-    });
-
-  } catch (error) {
-    console.error('❌ Erro na configuração de sync:', error);
   }
 };
 
@@ -136,16 +386,15 @@ export const isElectricConnected = (): boolean => {
 // Sincronização manual
 export const syncData = async (): Promise<void> => {
   if (!electric) {
-    console.warn('⚠️ ElectricSQL não inicializado');
-    return;
+    await initElectric();
   }
 
   try {
-    console.log('🔄 Iniciando sincronização manual...');
-    await electric.sync.syncTables();
-    console.log('✅ Sincronização manual concluída');
+    console.log('🔄 Sincronizando dados...');
+    await electric?.sync();
+    console.log('✅ Sincronização concluída');
   } catch (error) {
-    console.error('❌ Erro na sincronização manual:', error);
+    console.error('❌ Erro na sincronização:', error);
     throw error;
   }
 };
@@ -157,32 +406,30 @@ export const withOfflineSupport = async <T>(
   cacheKey?: string
 ): Promise<T> => {
   try {
-    // Tentar operação online primeiro
     if (navigator.onLine) {
       const result = await operation();
       
-      // Cache no ElectricSQL se fornecido
-      if (cacheKey && electric) {
-        await setElectricData(cacheKey, result);
+      // Cache o resultado
+      if (cacheKey && typeof window !== 'undefined') {
+        localStorage.setItem(`offline_cache_${cacheKey}`, JSON.stringify(result));
       }
       
       return result;
     } else {
-      throw new Error('Offline - usando fallback');
+      throw new Error('Offline mode');
     }
   } catch (error) {
     console.warn('⚠️ Operação online falhou, tentando offline:', error);
     
-    // Tentar operação offline específica
     if (offlineOperation) {
       return await offlineOperation();
     }
     
-    // Tentar cache do ElectricSQL
-    if (cacheKey && electric) {
-      const cachedData = await getElectricData<T>(cacheKey);
-      if (cachedData) {
-        return cachedData;
+    // Tentar cache
+    if (cacheKey && typeof window !== 'undefined') {
+      const cached = localStorage.getItem(`offline_cache_${cacheKey}`);
+      if (cached) {
+        return JSON.parse(cached);
       }
     }
     
@@ -193,34 +440,29 @@ export const withOfflineSupport = async <T>(
 // Salvar dados no ElectricSQL
 export const setElectricData = async <T>(key: string, data: T): Promise<void> => {
   if (!electric) {
-    console.warn('⚠️ ElectricSQL não disponível, usando localStorage');
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(`agronexus_cache_${key}`, JSON.stringify(data));
-    }
-    return;
+    await initElectric();
   }
 
   try {
-    // Usar uma tabela de cache genérica
-    await electric.db.cache_data.upsert({
-      where: { key },
-      update: { 
-        data: JSON.stringify(data),
-        updated_at: new Date()
-      },
+    await electric?.db.cache_data.upsert({
+      where: { id: key },
       create: {
-        id: uuidv4(),
+        id: key,
         key,
         data: JSON.stringify(data),
-        created_at: new Date(),
-        updated_at: new Date()
-      }
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      } as Record<string, unknown>,
+      update: {
+        data: JSON.stringify(data),
+        updated_at: new Date().toISOString()
+      } as Record<string, unknown>
     });
   } catch (error) {
-    console.error('❌ Erro ao salvar no ElectricSQL:', error);
+    console.warn('⚠️ Erro ao salvar dados no ElectricSQL:', error);
     // Fallback para localStorage
     if (typeof window !== 'undefined') {
-      localStorage.setItem(`agronexus_cache_${key}`, JSON.stringify(data));
+      localStorage.setItem(`electric_data_${key}`, JSON.stringify(data));
     }
   }
 };
@@ -228,26 +470,21 @@ export const setElectricData = async <T>(key: string, data: T): Promise<void> =>
 // Obter dados do ElectricSQL
 export const getElectricData = async <T>(key: string): Promise<T | null> => {
   if (!electric) {
-    console.warn('⚠️ ElectricSQL não disponível, usando localStorage');
-    if (typeof window !== 'undefined') {
-      const data = localStorage.getItem(`agronexus_cache_${key}`);
-      return data ? JSON.parse(data) : null;
-    }
-    return null;
+    await initElectric();
   }
 
   try {
-    const result = await electric.db.cache_data.findFirst({
+    const result = await electric?.db.cache_data.findFirst({
       where: { key }
     });
     
-    return result ? JSON.parse(result.data) : null;
+    return result ? JSON.parse(result.data as string) : null;
   } catch (error) {
-    console.error('❌ Erro ao obter do ElectricSQL:', error);
+    console.warn('⚠️ Erro ao obter dados do ElectricSQL:', error);
     // Fallback para localStorage
     if (typeof window !== 'undefined') {
-      const data = localStorage.getItem(`agronexus_cache_${key}`);
-      return data ? JSON.parse(data) : null;
+      const cached = localStorage.getItem(`electric_data_${key}`);
+      return cached ? JSON.parse(cached) : null;
     }
     return null;
   }
@@ -256,8 +493,8 @@ export const getElectricData = async <T>(key: string): Promise<T | null> => {
 // Funcionalidades legacy (para compatibilidade)
 export const getOfflineData = <T>(key: string): T | null => {
   if (typeof window !== 'undefined') {
-    const data = localStorage.getItem(`agronexus_offline_${key}`);
-    return data ? JSON.parse(data) : null;
+    const cached = localStorage.getItem(`agronexus_offline_${key}`);
+    return cached ? JSON.parse(cached) : null;
   }
   return null;
 };
@@ -338,7 +575,7 @@ export const useOnlineStatus = () => {
 export const cleanup = async (): Promise<void> => {
   if (electric) {
     try {
-      await electric.close();
+      await electric.disconnect();
       electric = null;
       console.log('🔌 ElectricSQL desconectado');
     } catch (error) {
@@ -349,25 +586,6 @@ export const cleanup = async (): Promise<void> => {
 
 // Auto-inicialização
 if (typeof window !== 'undefined') {
-  // Inicializar automaticamente quando possível
-  const autoInit = async () => {
-    try {
-      const token = ELECTRIC_CONFIG.auth.token();
-      if (token) {
-        await initElectric();
-      }
-    } catch (error) {
-      console.warn('⚠️ Auto-inicialização do ElectricSQL falhou:', error);
-    }
-  };
-
-  // Aguardar DOM carregar
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', autoInit);
-  } else {
-    autoInit();
-  }
-
   // Cleanup no unload
   window.addEventListener('beforeunload', cleanup);
 }

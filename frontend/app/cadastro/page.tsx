@@ -126,16 +126,17 @@ export default function CadastroPage() {
         alert("Sem conexão. Dados salvos para sincronização posterior.");
       } else {
         // Registrar via backend real usando AuthService
-        const response = await AuthService.register(userData);
+        await AuthService.register(userData);
         
         // Usar o store para login após registro
-        await register(userData);
+        await register(userData as unknown as Record<string, unknown>);
       }
       
       router.push("/dashboard");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Erro no cadastro:", error);
-      alert(error?.message || "Erro ao realizar cadastro. Tente novamente.");
+      const errorMessage = error instanceof Error ? error.message : "Erro ao realizar cadastro. Tente novamente.";
+      alert(errorMessage);
     } finally {
       setCarregando(false);
     }

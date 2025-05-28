@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,6 @@ import {
   Activity,
   Droplets,
   DollarSign,
-  Package,
   Target,
   AlertCircle,
   RefreshCw,
@@ -62,6 +61,30 @@ interface DashboardMetrics {
   ultimaAtualizacao: string;
 }
 
+interface Relatorio {
+  id: string;
+  nome: string;
+  tipo: string;
+  periodo: string;
+  formato: string;
+  status: string;
+  data_criacao: string; // Fallback for date
+  descricao?: string;
+  data_geracao?: string; // Preferred date
+  created_at?: string; // Another fallback for date
+  [key: string]: unknown; // For compatibility with handleDownloadRelatorio and other potential props
+}
+
+interface RelatoriosApiResponse {
+  data?: Relatorio[];
+  pagination?: {
+    total?: number;
+    // other pagination fields if present
+  };
+  // other response fields if present
+}
+
+
 export default function Relatorios() {
   const [showNewReport, setShowNewReport] = useState(false);
   const [newReportData, setNewReportData] = useState<CreateRelatorioRequest>({
@@ -86,8 +109,8 @@ export default function Relatorios() {
   const createRelatorioMutation = useCreateRelatorio();
 
   // Processar dados dos hooks
-  const relatorios = relatoriosResponse?.data || [];
-  const totalRelatorios = relatoriosResponse?.pagination?.total || 0;
+  const relatorios: Relatorio[] = (relatoriosResponse as unknown as RelatoriosApiResponse)?.data || [];
+  const totalRelatorios = (relatoriosResponse as unknown as RelatoriosApiResponse)?.pagination?.total || 0;
 
   // Calcular KPIs baseado nos dados dos stats
   const kpis: KPIData | null = (() => {
@@ -95,12 +118,10 @@ export default function Relatorios() {
     
     // Calcular KPIs baseado nos stats disponíveis
     if (tarefaStats && talhaoStats && estoqueStats) {
-      const produtividadeMedia = parseFloat(talhaoStats.produtividade_media || "3.2");
-      const custoMedio = parseFloat(talhaoStats.custo_medio_hectare || "2850");
-      const receitaTotal = parseFloat(talhaoStats.receita_esperada_total || "180000");
-      const custoTotal = parseFloat(tarefaStats.custo_total_real || "120000");
-      const eficienciaEstoque = estoqueStats.itens_estoque_baixo ? 
-        ((estoqueStats.total_itens - estoqueStats.itens_estoque_baixo) / estoqueStats.total_itens) * 100 : 85;
+      const produtividadeMedia = parseFloat(String(talhaoStats.produtividade_media) || "3.2");
+      const custoMedio = parseFloat(String(talhaoStats.custo_medio_hectare) || "2850");
+      const receitaTotal = parseFloat(String(talhaoStats.receita_esperada_total) || "180000");
+      const custoTotal = parseFloat(String(tarefaStats.custo_total_real) || "120000");
 
       const lucratividade = receitaTotal > 0 ? ((receitaTotal - custoTotal) / receitaTotal) * 100 : 22.8;
 
@@ -187,7 +208,7 @@ export default function Relatorios() {
     }
   };
 
-  const handleDownloadRelatorio = async (relatorio: any) => {
+  const handleDownloadRelatorio = async (relatorio: Relatorio) => {
     if (!isOnline) {
       alert("Não é possível fazer download offline. Conecte-se à internet.");
       return;
@@ -197,7 +218,7 @@ export default function Relatorios() {
       // Simular download
       const link = document.createElement('a');
       link.href = '#';
-      link.download = `${relatorio.nome.toLowerCase().replace(/\s+/g, '_')}.${(relatorio.formato || relatorio.tipo || 'pdf').toLowerCase()}`;
+      link.download = `${relatorio.nome.toLowerCase().replace(/\s+/g, '_')}.${String(relatorio.formato || 'pdf').toLowerCase()}`;
       
       document.body.appendChild(link);
       link.click();
@@ -216,7 +237,7 @@ export default function Relatorios() {
     return variation >= 0 ? "text-green-600" : "text-red-600";
   };
 
-  const getVariationIcon = (tendencia: 'up' | 'down' | 'stable') => {
+  const getVariationIcon = (tendencia?: 'up' | 'down' | 'stable') => {
     switch (tendencia) {
       case 'up':
         return <TrendingUp className="h-4 w-4" />;
@@ -359,7 +380,7 @@ export default function Relatorios() {
       </div>
 
       {/* Erros */}
-      {relatoriosError && (
+      {Boolean(relatoriosError) && (
         <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-3 rounded-lg">
           <div className="flex">
             <AlertCircle className="h-5 w-5 mr-2 mt-0.5" />
@@ -383,7 +404,7 @@ export default function Relatorios() {
                 {formatNumber(kpis.produtividade.valor)} {kpis.produtividade.unidade}
               </div>
               <div className={`text-sm flex items-center mt-1 ${getVariationColor(kpis.produtividade.variacao)}`}>
-                {getVariationIcon(kpis.produtividade.tendencia || 'stable')}
+                {getVariationIcon(kpis.produtividade.tendencia)}
                 <span className="ml-1">
                   {kpis.produtividade.variacao > 0 ? "+" : ""}{formatNumber(kpis.produtividade.variacao)}% vs meta
                 </span>
@@ -406,7 +427,7 @@ export default function Relatorios() {
                 {formatCurrency(kpis.custoHectare.valor)}/ha
               </div>
               <div className={`text-sm flex items-center mt-1 ${getVariationColor(kpis.custoHectare.variacao, true)}`}>
-                {getVariationIcon(kpis.custoHectare.tendencia || 'stable')}
+                {getVariationIcon(kpis.custoHectare.tendencia)}
                 <span className="ml-1">
                   {kpis.custoHectare.variacao > 0 ? "+" : ""}{formatNumber(kpis.custoHectare.variacao)}% vs meta
                 </span>
@@ -429,7 +450,7 @@ export default function Relatorios() {
                 {formatNumber(kpis.lucratividade.valor)}%
               </div>
               <div className={`text-sm flex items-center mt-1 ${getVariationColor(kpis.lucratividade.variacao)}`}>
-                {getVariationIcon(kpis.lucratividade.tendencia || 'stable')}
+                {getVariationIcon(kpis.lucratividade.tendencia)}
                 <span className="ml-1">
                   {kpis.lucratividade.variacao > 0 ? "+" : ""}{formatNumber(kpis.lucratividade.variacao)}% vs meta
                 </span>
@@ -452,7 +473,7 @@ export default function Relatorios() {
                 {formatNumber(kpis.eficienciaIrrigacao.valor, 0)}%
               </div>
               <div className={`text-sm flex items-center mt-1 ${getVariationColor(kpis.eficienciaIrrigacao.variacao)}`}>
-                {getVariationIcon(kpis.eficienciaIrrigacao.tendencia || 'stable')}
+                {getVariationIcon(kpis.eficienciaIrrigacao.tendencia)}
                 <span className="ml-1">
                   {kpis.eficienciaIrrigacao.variacao > 0 ? "+" : ""}{formatNumber(kpis.eficienciaIrrigacao.variacao)}% vs meta
                 </span>
@@ -476,7 +497,7 @@ export default function Relatorios() {
         <CardContent>
           <div className="space-y-4">
             {relatorios.length > 0 ? (
-              relatorios.map((relatorio: any) => (
+              relatorios.map((relatorio: Relatorio) => (
                 <div key={relatorio.id} className="flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50 transition-colors">
                   <div className="flex-1">
                     <div className="flex items-center space-x-2">
@@ -496,7 +517,7 @@ export default function Relatorios() {
                       <span>Tipo: {relatorio.tipo}</span>
                       <span>Formato: {relatorio.formato || 'PDF'}</span>
                       <span>
-                        Gerado em: {new Date(relatorio.data_geracao || relatorio.created_at).toLocaleDateString("pt-BR")}
+                        Gerado em: {new Date(relatorio.data_geracao || relatorio.created_at || relatorio.data_criacao).toLocaleDateString("pt-BR")}
                       </span>
                     </div>
                   </div>
@@ -526,7 +547,7 @@ export default function Relatorios() {
                 <FileText className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                 <p className="text-gray-500">Nenhum relatório encontrado</p>
                 <p className="text-sm text-gray-400 mt-1">
-                  Clique em "Novo Relatório" para criar seu primeiro relatório
+                  Clique em &quot;Novo Relatório&quot; para criar seu primeiro relatório
                 </p>
               </div>
             )}
@@ -607,7 +628,7 @@ export default function Relatorios() {
                 <select 
                   className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
                   value={newReportData.tipo}
-                  onChange={(e) => setNewReportData(prev => ({ ...prev, tipo: e.target.value as any }))}
+                  onChange={(e) => setNewReportData(prev => ({ ...prev, tipo: e.target.value as CreateRelatorioRequest['tipo'] }))}
                 >
                   <option value="geral">Relatório Geral</option>
                   <option value="producao">Produção</option>
@@ -626,7 +647,7 @@ export default function Relatorios() {
                 <select 
                   className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
                   value={newReportData.periodo}
-                  onChange={(e) => setNewReportData(prev => ({ ...prev, periodo: e.target.value as any }))}
+                  onChange={(e) => setNewReportData(prev => ({ ...prev, periodo: e.target.value as CreateRelatorioRequest['periodo'] }))}
                 >
                   <option value="diario">Diário</option>
                   <option value="semanal">Semanal</option>
@@ -669,7 +690,7 @@ export default function Relatorios() {
                 <select 
                   className="w-full p-2 border border-gray-300 rounded-md focus:ring-green-500 focus:border-green-500"
                   value={newReportData.formato}
-                  onChange={(e) => setNewReportData(prev => ({ ...prev, formato: e.target.value as any }))}
+                  onChange={(e) => setNewReportData(prev => ({ ...prev, formato: e.target.value as CreateRelatorioRequest['formato'] }))}
                 >
                   <option value="PDF">PDF</option>
                   <option value="Excel">Excel</option>

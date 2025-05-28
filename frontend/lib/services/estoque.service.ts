@@ -1,6 +1,6 @@
 import { apiClient } from '../api-client';
 import { ItemEstoque, MovimentacaoEstoque, PaginatedResponse } from '../types';
-import { initElectric, getElectric, setElectricData, getElectricData, generateId } from '../electric';
+import { getElectric, setElectricData, getElectricData, generateId } from '../electric';
 
 export interface CreateItemEstoqueRequest {
   nome: string;
@@ -18,7 +18,9 @@ export interface CreateItemEstoqueRequest {
   status?: string;
 }
 
-export interface UpdateItemEstoqueRequest extends Partial<CreateItemEstoqueRequest> {}
+export interface UpdateItemEstoqueRequest extends Partial<CreateItemEstoqueRequest> {
+  id?: string; // Add id property to make it non-empty
+}
 
 export interface EstoqueFilters {
   page?: number;
@@ -155,7 +157,7 @@ export class EstoqueService {
       if (electric) {
         try {
           // Construir query baseada nos filtros
-          let whereClause: any = { synced: true, deleted: { not: true } };
+          let whereClause: Record<string, unknown> = { synced: true, deleted: { not: true } };
           
           if (filters.categoria) {
             whereClause.categoria = filters.categoria;
@@ -211,7 +213,7 @@ export class EstoqueService {
           }
           
           // Determinar ordenação
-          let orderBy: any = { updated_at: 'desc' };
+          let orderBy: Record<string, string> = { updated_at: 'desc' };
           if (filters.sort_by) {
             orderBy = { [filters.sort_by]: filters.sort_order || 'asc' };
           }
@@ -235,7 +237,7 @@ export class EstoqueService {
             const totalPages = Math.ceil(total / limit);
             
             return {
-              data: offlineData as ItemEstoque[],
+              data: (offlineData as unknown) as ItemEstoque[],
               pagination: {
                 page: filters.page || 1,
                 limit: limit,
@@ -311,7 +313,7 @@ export class EstoqueService {
           
           if (offlineData) {
             console.log('🔌 Usando item offline do ElectricSQL');
-            return offlineData as ItemEstoque;
+            return (offlineData as unknown) as ItemEstoque;
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar item offline:', electricError);
@@ -396,7 +398,7 @@ export class EstoqueService {
           
           console.log('🔌 Item criado offline - pendente sync');
           
-          return localItem as ItemEstoque;
+          return (localItem as unknown) as ItemEstoque;
         } catch (electricError) {
           console.error('❌ Erro na criação offline:', electricError);
           throw error;
@@ -458,7 +460,7 @@ export class EstoqueService {
           const updatedItem = {
             ...currentItem,
             ...data,
-            valor_total: (data.quantidade || currentItem.quantidade || 0) * (data.preco_unitario || currentItem.preco_unitario || 0),
+            valor_total: (Number(data.quantidade) || Number(currentItem.quantidade) || 0) * (Number(data.preco_unitario) || Number(currentItem.preco_unitario) || 0),
             synced: false,
             updated_at: new Date()
           };
@@ -486,7 +488,7 @@ export class EstoqueService {
           
           console.log('🔌 Item atualizado offline - pendente sync');
           
-          return updatedItem as ItemEstoque;
+          return (updatedItem as unknown) as ItemEstoque;
         } catch (electricError) {
           console.error('❌ Erro na atualização offline:', electricError);
           throw error;
@@ -662,7 +664,7 @@ export class EstoqueService {
         if (electric && response.data && Array.isArray(response.data)) {
           try {
             for (const movimentacao of response.data) {
-              await electric.db.movimentacoes_estoque.upsert({
+              await electric.db.movimentacao_estoque.upsert({
                 where: { id: movimentacao.id },
                 update: {
                   ...movimentacao,
@@ -697,46 +699,46 @@ export class EstoqueService {
       if (electric) {
         try {
           // Construir query baseada nos filtros
-          let whereClause: any = { synced: true };
+          let whereClause: Record<string, unknown> = { synced: true };
           
           if (filters.item_id) {
-            whereClause.item_estoque_id = filters.item_id;
+            whereClause = { ...whereClause, item_estoque_id: filters.item_id };
           }
           
           if (filters.talhao_id) {
-            whereClause.talhao_id = filters.talhao_id;
+            whereClause = { ...whereClause, talhao_id: filters.talhao_id };
           }
           
           if (filters.tipo) {
-            whereClause.tipo = filters.tipo;
+            whereClause = { ...whereClause, tipo: filters.tipo };
           }
           
           if (filters.responsavel) {
-            whereClause.responsavel = filters.responsavel;
+            whereClause = { ...whereClause, responsavel: filters.responsavel };
           }
           
           if (filters.fornecedor) {
-            whereClause.fornecedor = filters.fornecedor;
+            whereClause = { ...whereClause, fornecedor: filters.fornecedor };
           }
           
           if (filters.numero_documento) {
-            whereClause.numero_documento = filters.numero_documento;
+            whereClause = { ...whereClause, numero_documento: filters.numero_documento };
           }
           
           if (filters.data_inicio || filters.data_fim) {
-            const dateFilter: any = {};
+            const dateFilter: Record<string, Date> = {};
             if (filters.data_inicio) dateFilter.gte = new Date(filters.data_inicio);
             if (filters.data_fim) dateFilter.lte = new Date(filters.data_fim);
             whereClause.data_movimentacao = dateFilter;
           }
           
           // Determinar ordenação
-          let orderBy: any = { data_movimentacao: 'desc' };
+          let orderBy: Record<string, string> = { data_movimentacao: 'desc' };
           if (filters.sort_by) {
             orderBy = { [filters.sort_by]: filters.sort_order || 'asc' };
           }
           
-          const offlineData = await electric.db.movimentacoes_estoque.findMany({
+          const offlineData = await electric.db.movimentacao_estoque.findMany({
             where: whereClause,
             orderBy: orderBy,
             take: filters.limit || 50,
@@ -747,7 +749,7 @@ export class EstoqueService {
             console.log('🔌 Usando movimentações offline do ElectricSQL');
             
             // Contar total para paginação
-            const total = await electric.db.movimentacoes_estoque.count({
+            const total = await electric.db.movimentacao_estoque.count({
               where: whereClause
             });
             
@@ -755,7 +757,7 @@ export class EstoqueService {
             const totalPages = Math.ceil(total / limit);
             
             return {
-              data: offlineData as MovimentacaoEstoque[],
+              data: (offlineData as unknown) as MovimentacaoEstoque[],
               pagination: {
                 page: filters.page || 1,
                 limit: limit,
@@ -792,7 +794,7 @@ export class EstoqueService {
         // Salvar no ElectricSQL
         if (electric && response) {
           try {
-            await electric.db.movimentacoes_estoque.create({
+            await electric.db.movimentacao_estoque.create({
               data: {
                 ...response,
                 synced: true,
@@ -831,7 +833,7 @@ export class EstoqueService {
           };
           
           // Criar movimentação localmente
-          await electric.db.movimentacoes_estoque.create({
+          await electric.db.movimentacao_estoque.create({
             data: localMovimentacao
           });
           
@@ -842,7 +844,7 @@ export class EstoqueService {
           await electric.db.pending_operations.create({
             data: {
               id: generateId(),
-              table_name: 'movimentacoes_estoque',
+              table_name: 'movimentacao_estoque',
               operation: 'CREATE',
               data: JSON.stringify(data),
               synced: false,
@@ -852,7 +854,7 @@ export class EstoqueService {
           
           console.log('🔌 Movimentação criada offline - pendente sync');
           
-          return localMovimentacao as MovimentacaoEstoque;
+          return (localMovimentacao as unknown) as MovimentacaoEstoque;
         } catch (electricError) {
           console.error('❌ Erro na criação offline:', electricError);
           throw error;
@@ -875,7 +877,7 @@ export class EstoqueService {
         // Salvar no ElectricSQL
         if (electric && response) {
           try {
-            await electric.db.movimentacoes_estoque.upsert({
+            await electric.db.movimentacao_estoque.upsert({
               where: { id: response.id },
               update: {
                 ...response,
@@ -908,13 +910,13 @@ export class EstoqueService {
       // Fallback para ElectricSQL
       if (electric) {
         try {
-          const offlineData = await electric.db.movimentacoes_estoque.findFirst({
+          const offlineData = await electric.db.movimentacao_estoque.findFirst({
             where: { id: id }
           });
           
           if (offlineData) {
             console.log('🔌 Usando movimentação offline do ElectricSQL');
-            return offlineData as MovimentacaoEstoque;
+            return (offlineData as unknown) as MovimentacaoEstoque;
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar movimentação offline:', electricError);
@@ -1040,7 +1042,7 @@ export class EstoqueService {
             throw new Error('Item não encontrado offline');
           }
           
-          const novaQuantidade = (currentItem.quantidade || 0) + data.quantidade_ajuste;
+          const novaQuantidade = (Number(currentItem.quantidade) || 0) + data.quantidade_ajuste;
           
           const updatedItem = {
             ...currentItem,
@@ -1068,7 +1070,7 @@ export class EstoqueService {
             updated_at: new Date()
           };
           
-          await electric.db.movimentacoes_estoque.create({
+          await electric.db.movimentacao_estoque.create({
             data: movimentacaoAjuste
           });
           
@@ -1088,7 +1090,7 @@ export class EstoqueService {
           
           return {
             message: 'Ajuste de estoque realizado offline (pendente sincronização)',
-            item: updatedItem as ItemEstoque
+            item: (updatedItem as unknown) as ItemEstoque
           };
         } catch (electricError) {
           console.error('❌ Erro no ajuste offline:', electricError);
@@ -1130,12 +1132,10 @@ export class EstoqueService {
               synced: true,
               deleted: { not: true },
               categoria: { not: null }
-            },
-            select: { categoria: true },
-            distinct: ['categoria']
+            }
           });
           
-          const categorias = itens.map(item => item.categoria).filter(Boolean);
+          const categorias = itens.map(item => String(item.categoria)).filter(Boolean);
           
           // Cache categorias calculadas
           await setElectricData('estoque_categorias_offline', categorias);
@@ -1166,15 +1166,19 @@ export class EstoqueService {
     itemId: string,
     tipo: string,
     quantidade: number,
-    electric: any
+    electric: ReturnType<typeof getElectric>
   ): Promise<void> {
     try {
+      if (!electric || !electric.db) {
+        throw new Error('ElectricSQL não está disponível');
+      }
+      
       const currentItem = await electric.db.estoque_itens.findFirst({
         where: { id: itemId }
       });
       
       if (currentItem) {
-        const quantidadeAtual = currentItem.quantidade || 0;
+        const quantidadeAtual = Number(currentItem.quantidade) || 0;
         const novaQuantidade = tipo === 'Entrada' 
           ? quantidadeAtual + quantidade 
           : quantidadeAtual - quantidade;
@@ -1194,17 +1198,17 @@ export class EstoqueService {
   }
 
   // Calcular estatísticas a partir dos dados
-  private static calculateStatsFromData(itens: any[]): EstoqueStats {
+  private static calculateStatsFromData(itens: Record<string, unknown>[]): EstoqueStats {
     const totalItens = itens.length;
     
     const valorTotalEstoque = itens.reduce((sum, item) => {
-      const quantidade = parseFloat(item.quantidade) || 0;
-      const preco = parseFloat(item.preco_unitario) || 0;
+      const quantidade = parseFloat(String(item.quantidade)) || 0;
+      const preco = parseFloat(String(item.preco_unitario)) || 0;
       return sum + (quantidade * preco);
     }, 0);
     
     const itensEstoqueBaixo = itens.filter(item => 
-      (parseFloat(item.quantidade) || 0) <= (parseFloat(item.estoque_minimo) || 0)
+      (parseFloat(String(item.quantidade)) || 0) <= (parseFloat(String(item.estoque_minimo)) || 0)
     ).length;
     
     const hoje = new Date();
@@ -1212,7 +1216,7 @@ export class EstoqueService {
     
     const itensVencendo = itens.filter(item => {
       if (!item.data_validade) return false;
-      const dataValidade = new Date(item.data_validade);
+      const dataValidade = new Date(String(item.data_validade));
       return dataValidade <= trintaDias && dataValidade > hoje;
     }).length;
     
@@ -1220,7 +1224,8 @@ export class EstoqueService {
     const itensPorCategoria: Record<string, number> = {};
     itens.forEach(item => {
       if (item.categoria) {
-        itensPorCategoria[item.categoria] = (itensPorCategoria[item.categoria] || 0) + 1;
+        const categoria = String(item.categoria);
+        itensPorCategoria[categoria] = (itensPorCategoria[categoria] || 0) + 1;
       }
     });
     
@@ -1239,33 +1244,33 @@ export class EstoqueService {
   }
 
   // Calcular alertas a partir dos dados
-  private static calculateAlertasFromData(itens: any[]): AlertaEstoque[] {
+  private static calculateAlertasFromData(itens: Record<string, unknown>[]): AlertaEstoque[] {
     const alertas: AlertaEstoque[] = [];
     const hoje = new Date();
     const trintaDias = new Date(hoje.getTime() + (30 * 24 * 60 * 60 * 1000));
     
     itens.forEach(item => {
-      const quantidade = parseFloat(item.quantidade) || 0;
-      const estoqueMinimo = parseFloat(item.estoque_minimo) || 0;
+      const quantidade = parseFloat(String(item.quantidade)) || 0;
+      const estoqueMinimo = parseFloat(String(item.estoque_minimo)) || 0;
       
       // Alerta de estoque baixo
       if (quantidade <= estoqueMinimo) {
         alertas.push({
           id: generateId(),
           tipo: 'estoque_baixo',
-          item_nome: item.nome,
-          item_id: item.id,
+          item_nome: String(item.nome),
+          item_id: String(item.id),
           quantidade_atual: quantidade,
           estoque_minimo: estoqueMinimo,
           severidade: quantidade === 0 ? 'critica' : 'alta',
-          categoria: item.categoria || 'Sem categoria',
-          localizacao: item.localizacao
+          categoria: String(item.categoria) || 'Sem categoria',
+          localizacao: item.localizacao ? String(item.localizacao) : undefined
         });
       }
       
       // Alerta de vencimento
       if (item.data_validade) {
-        const dataValidade = new Date(item.data_validade);
+        const dataValidade = new Date(String(item.data_validade));
         const diasVencimento = Math.ceil((dataValidade.getTime() - hoje.getTime()) / (24 * 60 * 60 * 1000));
         
         if (dataValidade < hoje) {
@@ -1273,14 +1278,14 @@ export class EstoqueService {
           alertas.push({
             id: generateId(),
             tipo: 'vencido',
-            item_nome: item.nome,
-            item_id: item.id,
+            item_nome: String(item.nome),
+            item_id: String(item.id),
             quantidade_atual: quantidade,
-            data_validade: item.data_validade,
+            data_validade: String(item.data_validade),
             dias_vencimento: diasVencimento,
             severidade: 'critica',
-            categoria: item.categoria || 'Sem categoria',
-            localizacao: item.localizacao
+            categoria: String(item.categoria) || 'Sem categoria',
+            localizacao: item.localizacao ? String(item.localizacao) : undefined
           });
         } else if (dataValidade <= trintaDias) {
           // Vencendo
@@ -1291,14 +1296,14 @@ export class EstoqueService {
           alertas.push({
             id: generateId(),
             tipo: 'vencimento_proximo',
-            item_nome: item.nome,
-            item_id: item.id,
+            item_nome: String(item.nome),
+            item_id: String(item.id),
             quantidade_atual: quantidade,
-            data_validade: item.data_validade,
+            data_validade: String(item.data_validade),
             dias_vencimento: diasVencimento,
             severidade: severidade,
-            categoria: item.categoria || 'Sem categoria',
-            localizacao: item.localizacao
+            categoria: String(item.categoria) || 'Sem categoria',
+            localizacao: item.localizacao ? String(item.localizacao) : undefined
           });
         }
       }
@@ -1318,7 +1323,7 @@ export class EstoqueService {
     try {
       const pendingOps = await electric.db.pending_operations.findMany({
         where: {
-          table_name: { in: ['estoque_itens', 'movimentacoes_estoque'] },
+          table_name: { in: ['estoque_itens', 'movimentacao_estoque'] },
           synced: false
         },
         orderBy: { created_at: 'asc' }
@@ -1328,13 +1333,13 @@ export class EstoqueService {
 
       for (const op of pendingOps) {
         try {
-          const operationData = JSON.parse(op.data);
+          const operationData = JSON.parse(String(op.data));
           
-          switch (op.operation) {
+          switch (String(op.operation)) {
             case 'CREATE':
               if (op.table_name === 'estoque_itens') {
                 await apiClient.post('/estoque/itens', operationData);
-              } else if (op.table_name === 'movimentacoes_estoque') {
+              } else if (op.table_name === 'movimentacao_estoque') {
                 await apiClient.post('/estoque/movimentacoes', operationData);
               }
               break;
@@ -1353,7 +1358,7 @@ export class EstoqueService {
 
           // Marcar como sincronizado
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: String(op.id) },
             data: { synced: true }
           });
 
@@ -1385,7 +1390,7 @@ export class EstoqueService {
     try {
       const pendingCount = await electric.db.pending_operations.count({
         where: {
-          table_name: { in: ['estoque_itens', 'movimentacoes_estoque'] },
+          table_name: { in: ['estoque_itens', 'movimentacao_estoque'] },
           synced: false
         }
       });
@@ -1393,7 +1398,7 @@ export class EstoqueService {
       // Verificar última sincronização
       const lastSyncOp = await electric.db.pending_operations.findFirst({
         where: {
-          table_name: { in: ['estoque_itens', 'movimentacoes_estoque'] },
+          table_name: { in: ['estoque_itens', 'movimentacao_estoque'] },
           synced: true
         },
         orderBy: { updated_at: 'desc' }
@@ -1404,7 +1409,7 @@ export class EstoqueService {
 
       return {
         pendingOperations: pendingCount,
-        lastSync: lastSyncOp?.updated_at || null,
+        lastSync: lastSyncOp?.updated_at ? new Date(String(lastSyncOp.updated_at)) : null,
         hasConflicts
       };
     } catch (error) {

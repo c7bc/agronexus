@@ -252,7 +252,7 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Em Cultivo</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.talhoes_ativos || 
+                      {stats?.em_desenvolvimento || 
                         talhoes.filter(t => ['Desenvolvimento', 'Floração', 'Frutificação'].includes(t.status || '')).length
                       }
                     </p>

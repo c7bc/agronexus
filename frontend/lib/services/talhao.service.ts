@@ -1,6 +1,6 @@
 import { apiClient } from '../api-client';
 import { Talhao, PaginatedResponse } from '../types';
-import { initElectric, getElectric, setElectricData, getElectricData, generateId } from '../electric';
+import { getElectric, setElectricData, getElectricData, generateId } from '../electric';
 
 export interface CreateTalhaoRequest {
   nome: string;
@@ -103,7 +103,7 @@ export class TalhaoService {
       if (electric) {
         try {
           // Construir query baseada nos filtros
-          let whereClause: any = { synced: true };
+          let whereClause: Record<string, unknown> = { synced: true };
           
           if (filters.cultura) {
             whereClause.cultura = filters.cultura;
@@ -144,7 +144,7 @@ export class TalhaoService {
             const totalPages = Math.ceil(total / limit);
             
             return {
-              data: offlineData as Talhao[],
+              data: offlineData as unknown as Talhao[],
               pagination: {
                 page: filters.page || 1,
                 limit: limit,
@@ -220,7 +220,7 @@ export class TalhaoService {
           
           if (offlineData) {
             console.log('🔌 Usando talhão offline do ElectricSQL');
-            return offlineData as Talhao;
+            return offlineData as unknown as Talhao;
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar talhão offline:', electricError);
@@ -280,14 +280,20 @@ export class TalhaoService {
             id: localId,
             ...data,
             status: data.status || 'Preparação',
+            user_id: '', // Add missing user_id property
+            ativo: true, // Add missing ativo property
             synced: false,
-            created_at: new Date(),
-            updated_at: new Date()
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
           };
           
           // Criar localmente
           await electric.db.talhoes.create({
-            data: localTalhao
+            data: {
+              ...localTalhao,
+              created_at: new Date(),
+              updated_at: new Date()
+            }
           });
           
           // Salvar operação pendente para sincronização posterior
@@ -366,8 +372,12 @@ export class TalhaoService {
           const updatedTalhao = {
             ...currentTalhao,
             ...data,
+            id: String(currentTalhao.id || id),
+            user_id: String(currentTalhao.user_id || ''),
+            ativo: Boolean(currentTalhao.ativo !== undefined ? currentTalhao.ativo : true),
+            created_at: String(currentTalhao.created_at || new Date().toISOString()),
             synced: false,
-            updated_at: new Date()
+            updated_at: new Date().toISOString()
           };
           
           // Atualizar localmente
@@ -588,14 +598,24 @@ export class TalhaoService {
           
           const updatedTalhao = {
             ...currentTalhao,
+            id: String(currentTalhao.id || id),
+            user_id: String(currentTalhao.user_id || ''),
+            nome: String(currentTalhao.nome || ''),
+            cultura: String(currentTalhao.cultura || ''),
+            area: Number(currentTalhao.area || 0),
+            ativo: Boolean(currentTalhao.ativo !== undefined ? currentTalhao.ativo : true),
+            created_at: String(currentTalhao.created_at || new Date().toISOString()),
             status: status,
             synced: false,
-            updated_at: new Date()
+            updated_at: new Date().toISOString()
           };
           
           await electric.db.talhoes.update({
             where: { id: id },
-            data: updatedTalhao
+            data: {
+              ...updatedTalhao,
+              updated_at: new Date()
+            }
           });
           
           // Salvar operação pendente
@@ -677,12 +697,19 @@ export class TalhaoService {
           
           const updatedTalhao = {
             ...currentTalhao,
+            id: String(currentTalhao.id || id),
+            user_id: String(currentTalhao.user_id || ''),
+            nome: String(currentTalhao.nome || ''),
+            cultura: String(currentTalhao.cultura || ''),
+            area: Number(currentTalhao.area || 0),
+            ativo: Boolean(currentTalhao.ativo !== undefined ? currentTalhao.ativo : true),
+            created_at: String(currentTalhao.created_at || new Date().toISOString()),
             data_colheita: data.data_colheita,
             produtividade_real: data.produtividade_real,
             observacoes: data.observacoes || currentTalhao.observacoes,
             status: 'Colheita',
             synced: false,
-            updated_at: new Date()
+            updated_at: new Date().toISOString()
           };
           
           await electric.db.talhoes.update({
@@ -716,13 +743,13 @@ export class TalhaoService {
   }
 
   // Obter histórico de produtividade - Offline First
-  static async getHistoricoProducao(id: string): Promise<any[]> {
-    const electric = getElectric();
+  static async getHistoricoProducao(id: string): Promise<Record<string, unknown>[]> {
+    // const electric = getElectric();
     
     try {
       // Tentar busca online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.get<any[]>(`/talhoes/${id}/historico-producao`);
+        const response = await apiClient.get<Record<string, unknown>[]>(`/talhoes/${id}/historico-producao`);
         
         // Cache histórico
         if (response) {
@@ -738,7 +765,7 @@ export class TalhaoService {
       console.warn('⚠️ Falha ao buscar histórico online, usando dados locais:', error);
       
       // Fallback para dados locais
-      const cachedHistorico = await getElectricData<any[]>(`historico_producao_${id}`);
+      const cachedHistorico = await getElectricData<Record<string, unknown>[]>(`historico_producao_${id}`);
       if (cachedHistorico) {
         console.log('🗂️ Usando histórico do cache');
         return cachedHistorico;
@@ -763,12 +790,15 @@ export class TalhaoService {
     lucro_estimado: number;
     margem_lucro: number;
   }> {
-    const electric = getElectric();
-    
     try {
       // Tentar cálculo online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.post(`/talhoes/${id}/calcular-estimativas`, data);
+        const response = await apiClient.post<{
+          receita_estimada: number;
+          custo_estimado: number;
+          lucro_estimado: number;
+          margem_lucro: number;
+        }>(`/talhoes/${id}/calcular-estimativas`, data);
         
         // Cache estimativas
         if (response) {
@@ -834,48 +864,50 @@ export class TalhaoService {
   }
 
   // Método privado para calcular estatísticas a partir dos dados
-  private static calculateStatsFromData(talhoes: any[]): TalhaoStats {
+  private static calculateStatsFromData(talhoes: Record<string, unknown>[]): TalhaoStats {
     const totalTalhoes = talhoes.length;
     
-    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(t.area) || 0), 0);
+    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(String(t.area || 0))), 0);
     
-    const culturas = new Set(talhoes.map(t => t.cultura).filter(Boolean));
+    const culturas = new Set(talhoes.map(t => String(t.cultura || '')).filter(Boolean));
     
     const emDesenvolvimento = talhoes.filter(t => 
-      ['Desenvolvimento', 'Floração', 'Frutificação'].includes(t.status)
+      ['Desenvolvimento', 'Floração', 'Frutificação'].includes(String(t.status || ''))
     ).length;
     
-    const prontoColheita = talhoes.filter(t => t.status === 'Maturação').length;
+    const prontoColheita = talhoes.filter(t => String(t.status || '') === 'Maturação').length;
     
-    const talhoesComProd = talhoes.filter(t => t.produtividade_real > 0);
+    const talhoesComProd = talhoes.filter(t => Number(t.produtividade_real || 0) > 0);
     const produtividadeMedia = talhoesComProd.length > 0 
-      ? talhoesComProd.reduce((sum, t) => sum + (parseFloat(t.produtividade_real) || 0), 0) / talhoesComProd.length
+      ? talhoesComProd.reduce((sum, t) => sum + parseFloat(String(t.produtividade_real || 0)), 0) / talhoesComProd.length
       : 0;
     
-    const talhoesComCusto = talhoes.filter(t => t.custo_hectare > 0);
+    const talhoesComCusto = talhoes.filter(t => Number(t.custo_hectare || 0) > 0);
     const custoMedioHectare = talhoesComCusto.length > 0
-      ? talhoesComCusto.reduce((sum, t) => sum + (parseFloat(t.custo_hectare) || 0), 0) / talhoesComCusto.length
+      ? talhoesComCusto.reduce((sum, t) => sum + parseFloat(String(t.custo_hectare || 0)), 0) / talhoesComCusto.length
       : 0;
     
-    const receitaEsperadaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(t.receita_esperada) || 0), 0);
+    const receitaEsperadaTotal = talhoes.reduce((sum, t) => sum + parseFloat(String(t.receita_esperada || 0)), 0);
     
     // Distribuição por status
     const statusDistribuicao: Record<string, number> = {};
     talhoes.forEach(t => {
-      if (t.status) {
-        statusDistribuicao[t.status] = (statusDistribuicao[t.status] || 0) + 1;
+      const status = String(t.status || '');
+      if (status) {
+        statusDistribuicao[status] = (statusDistribuicao[status] || 0) + 1;
       }
     });
     
     // Distribuição por cultura
     const culturaDistribuicao: Record<string, { count: number; area: number }> = {};
     talhoes.forEach(t => {
-      if (t.cultura) {
-        if (!culturaDistribuicao[t.cultura]) {
-          culturaDistribuicao[t.cultura] = { count: 0, area: 0 };
+      const cultura = String(t.cultura || '');
+      if (cultura) {
+        if (!culturaDistribuicao[cultura]) {
+          culturaDistribuicao[cultura] = { count: 0, area: 0 };
         }
-        culturaDistribuicao[t.cultura].count += 1;
-        culturaDistribuicao[t.cultura].area += parseFloat(t.area) || 0;
+        culturaDistribuicao[cultura].count += 1;
+        culturaDistribuicao[cultura].area += parseFloat(String(t.area || 0));
       }
     });
     
@@ -915,31 +947,31 @@ export class TalhaoService {
 
       for (const op of pendingOps) {
         try {
-          const operationData = JSON.parse(op.data);
+          const operationData = JSON.parse(String(op.data));
           
-          switch (op.operation) {
+          switch (String(op.operation)) {
             case 'CREATE':
               await apiClient.post('/talhoes', operationData);
               break;
             case 'UPDATE':
               const { id: updateId, ...updateData } = operationData;
-              await apiClient.put(`/talhoes/${updateId}`, updateData);
+              await apiClient.put(`/talhoes/${String(updateId)}`, updateData);
               break;
             case 'DELETE':
-              await apiClient.delete(`/talhoes/${operationData.id}`);
+              await apiClient.delete(`/talhoes/${String(operationData.id)}`);
               break;
             case 'UPDATE_STATUS':
-              await apiClient.patch(`/talhoes/${operationData.id}/status`, { status: operationData.status });
+              await apiClient.patch(`/talhoes/${String(operationData.id)}/status`, { status: operationData.status });
               break;
             case 'REGISTER_HARVEST':
               const { id: harvestId, ...harvestData } = operationData;
-              await apiClient.post(`/talhoes/${harvestId}/colheita`, harvestData);
+              await apiClient.post(`/talhoes/${String(harvestId)}/colheita`, harvestData);
               break;
           }
 
           // Marcar como sincronizado
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: String(op.id) },
             data: { synced: true }
           });
 
@@ -990,7 +1022,7 @@ export class TalhaoService {
 
       return {
         pendingOperations: pendingCount,
-        lastSync: lastSyncOp?.updated_at || null,
+        lastSync: lastSyncOp?.updated_at ? new Date(String(lastSyncOp.updated_at)) : null,
         hasConflicts
       };
     } catch (error) {

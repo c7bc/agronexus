@@ -20,7 +20,7 @@ import AuthService from "@/lib/services/auth.service";
 import type { UpdateProfileRequest, ChangePasswordRequest } from "@/lib/types";
 
 export default function ConfiguracoesPage() {
-  const { user, updateUser } = useAuthStore();
+  const { updateUser } = useAuthStore();
   const [activeTab, setActiveTab] = useState("perfil");
   const [isLoading, setIsLoading] = useState(false);
 
@@ -83,6 +83,8 @@ export default function ConfiguracoesPage() {
     auto_sync: true,
     offline_mode: false,
     theme: "light",
+    data_sharing: true,
+    analytics: true,
   });
 
   // Carregar dados do perfil quando disponível
@@ -132,6 +134,8 @@ export default function ConfiguracoesPage() {
         auto_sync: config.sincronizacao_automatica ?? true,
         offline_mode: config.modo_offline ?? false,
         theme: config.tema || "light",
+        data_sharing: true, // Default value since it's not in the config yet
+        analytics: true, // Default value since it's not in the config yet
       });
     }
   }, [profileData]);
@@ -1244,7 +1248,7 @@ export default function ConfiguracoesPage() {
                 </div>
                 
                 <Button 
-                  variant={profileData?.user?.two_factor_enabled ? "destructive" : "default"}
+                  variant={profileData?.user?.two_factor_enabled ? "outline" : "default"}
                   onClick={() => {
                     // TODO: Implementar ativação/desativação 2FA
                     toast({
@@ -1375,10 +1379,10 @@ export default function ConfiguracoesPage() {
             <CardContent>
               <div className="space-y-3">
                 {profileData?.user?.payment_history && profileData.user.payment_history.length > 0 ? (
-                  profileData.user.payment_history.map((payment: any, index: number) => (
+                  profileData.user.payment_history.map((payment: { id: string; amount: number; currency: string; date: string; status: string; plan: string; }, index: number) => (
                     <div key={index} className="flex items-center justify-between p-3 border rounded">
                       <div>
-                        <p className="font-medium">{payment.description}</p>
+                        <p className="font-medium">Plano {payment.plan}</p>
                         <p className="text-sm text-gray-500">{payment.date}</p>
                       </div>
                       <div className="text-right">
@@ -1458,7 +1462,7 @@ export default function ConfiguracoesPage() {
                     accept=".json,.csv,.xlsx"
                     className="hidden"
                     id="import-file"
-                    onChange={(e) => {
+                    onChange={() => {
                       // TODO: Implementar importação
                       toast({
                         title: "Em desenvolvimento",
@@ -1558,7 +1562,7 @@ export default function ConfiguracoesPage() {
                 </div>
                 
                 <Button 
-                  variant="destructive"
+                  className="bg-red-600 hover:bg-red-700 text-white"
                   onClick={handleDeleteAccount}
                   disabled={isLoading}
                 >

@@ -1,5 +1,6 @@
 import { apiClient } from '../api-client';
 import { getElectric, setElectricData, getElectricData, generateId } from '../electric';
+import { Electric } from '../electric';
 
 export interface KPIData {
   produtividade: {
@@ -186,7 +187,15 @@ export interface DashboardData {
       area_colhida_safra_ha: number;
       producao_estimada_total_ton: number;
       producao_realizada_total_ton: number;
-      detalhe_talhoes_safra: Array<any>;
+      detalhe_talhoes_safra: Array<{
+        talhao_id: string;
+        talhao_nome: string;
+        cultura: string;
+        area: number;
+        producao_estimada: number;
+        producao_realizada: number;
+        progresso_perc: number;
+      }>;
     };
   };
   clima: WeatherData;
@@ -430,14 +439,14 @@ export class DashboardService {
           
           if (relatoriosOffline && relatoriosOffline.length > 0) {
             const relatoriosFormatados = relatoriosOffline.map(rel => ({
-              id: rel.id,
-              nome: rel.nome,
-              descricao: rel.descricao || '',
-              periodo: rel.periodo,
-              tipo: rel.formato || 'PDF',
+              id: String(rel.id),
+              nome: String(rel.nome),
+              descricao: String(rel.descricao || ''),
+              periodo: String(rel.periodo),
+              tipo: String(rel.formato || 'PDF'),
               status: rel.status as 'Disponível' | 'Gerando' | 'Erro',
-              data_geracao: rel.created_at.toISOString(),
-              tamanho: '1.2 MB'
+              data_geracao: rel.created_at instanceof Date ? rel.created_at.toISOString() : new Date(String(rel.created_at)).toISOString(),
+              tamanho: '1.2 MB' // Tamanho é fixo, pode precisar de cálculo real
             }));
             
             return relatoriosFormatados;
@@ -481,9 +490,9 @@ export class DashboardService {
                 id: response.id,
                 nome: response.nome,
                 descricao: response.descricao,
-                tipo: response.tipo,
+                tipo: response.tipo, // Assumindo que response.tipo é o 'tipo' do relatório, não o formato
                 periodo: response.periodo,
-                formato: response.tipo,
+                formato: response.tipo, // Se 'tipo' em response é o formato, usar isso. Senão, ajustar.
                 status: response.status,
                 synced: true,
                 created_at: new Date(),
@@ -510,7 +519,7 @@ export class DashboardService {
             nome: `Relatório de ${tipo.charAt(0).toUpperCase() + tipo.slice(1)}`,
             descricao: `Relatório gerado localmente - ${new Date().toLocaleDateString('pt-BR')}`,
             periodo: new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }),
-            tipo: 'PDF',
+            tipo: 'PDF', // Formato do relatório
             status: 'Gerando',
             data_geracao: new Date().toISOString(),
             tamanho: 'Calculando...'
@@ -522,9 +531,9 @@ export class DashboardService {
               id: novoRelatorio.id,
               nome: novoRelatorio.nome,
               descricao: novoRelatorio.descricao,
-              tipo: novoRelatorio.nome,
+              tipo: tipo, // O tipo do relatório (ex: 'produtividade')
               periodo: novoRelatorio.periodo,
-              formato: novoRelatorio.tipo,
+              formato: novoRelatorio.tipo, // O formato (ex: 'PDF')
               status: novoRelatorio.status,
               synced: false,
               created_at: new Date(),
@@ -540,9 +549,9 @@ export class DashboardService {
               operation: 'CREATE',
               data: JSON.stringify({
                 nome: novoRelatorio.nome,
-                tipo: tipo,
-                periodo: 'mensal',
-                formato: 'PDF'
+                tipo: tipo, // O tipo do relatório
+                periodo: 'mensal', // ou novoRelatorio.periodo
+                formato: 'PDF' // ou novoRelatorio.tipo
               }),
               synced: false,
               created_at: new Date()
@@ -569,60 +578,65 @@ export class DashboardService {
           return novoRelatorio;
         } catch (electricError) {
           console.error('❌ Erro na geração offline:', electricError);
-          throw error;
+          throw error; // Re-throw error if offline generation fails critically
         }
       }
       
-      throw error;
+      throw error; // Re-throw error if no electric instance
     }
   }
 
   // Métodos privados para cálculos offline
 
-  private static async calculateDashboardOffline(electric: any, dias: number): Promise<DashboardData> {
+  private static async calculateDashboardOffline(electric: Electric, dias: number): Promise<DashboardData> {
     const dataFim = new Date();
     const dataInicio = new Date(dataFim.getTime() - (dias * 24 * 60 * 60 * 1000));
     
-    // Buscar dados locais em paralelo
-    const [talhoes, tarefas, itensEstoque, transacoes, dadosClima, sistemasIrrigacao] = await Promise.all([
+    const transacoesPromise = electric.db.financeiro_transacoes
+      ? electric.db.financeiro_transacoes.findMany({ where: { synced: true } })
+      : Promise.resolve([]);
+    const dadosClimaPromise = electric.db.dados_clima
+      ? electric.db.dados_clima.findMany({
+          where: {
+            synced: true,
+            data_coleta: { gte: dataInicio, lte: dataFim }
+          }
+        })
+      : Promise.resolve([]);
+
+    const [talhoes, tarefas, itensEstoque, transacoes, dadosClima] = await Promise.all([
       electric.db.talhoes.findMany({ where: { synced: true } }),
       electric.db.tarefas.findMany({ where: { synced: true } }),
       electric.db.estoque_itens.findMany({ where: { synced: true } }),
-      electric.db.financeiro_transacoes?.findMany({ where: { synced: true } }) || [],
-      electric.db.dados_climaticos?.findMany({ 
-        where: { 
-          synced: true,
-          data_coleta: { gte: dataInicio, lte: dataFim }
-        }
-      }) || [],
-      electric.db.sistemas_irrigacao?.findMany({ where: { synced: true } }) || []
+      transacoesPromise,
+      dadosClimaPromise
     ]);
     
     // Calcular estatísticas básicas
     const estatisticas = {
       talhoes: {
         total: talhoes.length,
-        area_total: talhoes.reduce((sum, t) => sum + (parseFloat(t.area) || 0), 0)
+        area_total: talhoes.reduce((sum, t) => sum + (parseFloat(String(t.area || '0')) || 0), 0)
       },
       tarefas: {
-        pendentes: tarefas.filter(t => ['Pendente', 'Em Andamento'].includes(t.status)).length
+        pendentes: tarefas.filter(t => ['Pendente', 'Em Andamento'].includes(String(t.status || ''))).length
       },
       estoque: {
         total_itens: itensEstoque.length,
         itens_baixo_estoque: itensEstoque.filter(item => 
-          (parseFloat(item.quantidade) || 0) <= (parseFloat(item.estoque_minimo) || 0)
+          (parseFloat(String(item.quantidade || '0')) || 0) <= (parseFloat(String(item.estoque_minimo || '0')) || 0)
         ).length
       },
       financeiro: {
-        receita: transacoes
-          .filter(t => t.tipo === 'Receita')
-          .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0),
-        despesa: transacoes
-          .filter(t => t.tipo === 'Despesa')
-          .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0),
+        receita: (transacoes || [])
+          .filter((t: Record<string, unknown>) => String(t.tipo) === 'Receita')
+          .reduce((sum: number, t: Record<string, unknown>) => sum + (parseFloat(String(t.valor || '0')) || 0), 0),
+        despesa: (transacoes || [])
+          .filter((t: Record<string, unknown>) => String(t.tipo) === 'Despesa')
+          .reduce((sum: number, t: Record<string, unknown>) => sum + (parseFloat(String(t.valor || '0')) || 0), 0),
         lucro: 0
       },
-      safra: {
+      safra: { // Valores padrão, necessitam de lógica de cálculo específica
         progresso_geral_perc: 0,
         area_total_safra_ha: 0,
         area_colhida_safra_ha: 0,
@@ -635,19 +649,17 @@ export class DashboardService {
     estatisticas.financeiro.lucro = estatisticas.financeiro.receita - estatisticas.financeiro.despesa;
     
     // Calcular dados climáticos
-    const clima = this.calculateWeatherSummary(dadosClima);
+    const clima = this.calculateWeatherSummary(dadosClima || []);
     
     // Calcular resumo de tarefas
     const tarefasSummary = this.calculateTaskSummary(tarefas);
-    
-    // Calcular alertas
-    const alertas = this.calculateActiveAlerts(talhoes, tarefas, itensEstoque, transacoes);
+      // Calcular alertas
+    const alertas = this.calculateActiveAlerts(talhoes, tarefas, itensEstoque);
     
     // Calcular dados financeiros
-    const financeiro = this.calculateFinancialSummary(transacoes, dataInicio, dataFim);
-    
-    // Calcular produtividade
-    const produtividade = this.calculateProductivitySummary(talhoes, dataInicio, dataFim);
+    const financeiro = this.calculateFinancialSummary(transacoes || [], dataInicio, dataFim);
+      // Calcular produtividade
+    const produtividade = this.calculateProductivitySummary(talhoes);
     
     // Calcular estoque
     const estoque = this.calculateInventorySummary(itensEstoque);
@@ -669,85 +681,94 @@ export class DashboardService {
     };
   }
 
-  private static async calculateKPIsOffline(electric: any): Promise<KPIData> {
+  private static async calculateKPIsOffline(electric: Electric): Promise<KPIData> {
+    const transacoesPromise = electric.db.financeiro_transacoes
+      ? electric.db.financeiro_transacoes.findMany({ where: { synced: true } })
+      : Promise.resolve([]);
+    const sistemasIrrigacaoPromise = electric.db.sistemas_irrigacao
+      ? electric.db.sistemas_irrigacao.findMany({ where: { synced: true } })
+      : Promise.resolve([]);
+
     const [talhoes, transacoes, sistemasIrrigacao] = await Promise.all([
       electric.db.talhoes.findMany({ where: { synced: true } }),
-      electric.db.financeiro_transacoes?.findMany({ where: { synced: true } }) || [],
-      electric.db.sistemas_irrigacao?.findMany({ where: { synced: true } }) || []
+      transacoesPromise,
+      sistemasIrrigacaoPromise
     ]);
     
     // Calcular produtividade média
-    const talhoesComProducao = talhoes.filter(t => t.produtividade_real > 0);
+    const talhoesComProducao = talhoes.filter(t => (parseFloat(String(t.produtividade_real || '0')) || 0) > 0);
     const produtividadeMedia = talhoesComProducao.length > 0 
-      ? talhoesComProducao.reduce((sum, t) => sum + parseFloat(t.produtividade_real), 0) / talhoesComProducao.length
+      ? talhoesComProducao.reduce((sum, t) => sum + (parseFloat(String(t.produtividade_real || '0')) || 0), 0) / talhoesComProducao.length
       : 0;
     
     // Calcular custo por hectare
-    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(t.area) || 0), 0);
-    const custoTotal = transacoes
-      .filter(t => t.tipo === 'Despesa')
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(String(t.area || '0')) || 0), 0);
+    const custoTotal = (transacoes || [])
+      .filter((t: Record<string, unknown>) => String(t.tipo) === 'Despesa')
+      .reduce((sum: number, t: Record<string, unknown>) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     const custoHectare = areaTotal > 0 ? custoTotal / areaTotal : 0;
     
     // Calcular lucratividade
-    const receitas = transacoes
-      .filter(t => t.tipo === 'Receita')
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
-    const despesas = transacoes
-      .filter(t => t.tipo === 'Despesa')
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+    const receitas = (transacoes || [])
+      .filter((t: Record<string, unknown>) => String(t.tipo) === 'Receita')
+      .reduce((sum: number, t: Record<string, unknown>) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
+    const despesas = custoTotal; // Reutilizar o custoTotal já calculado
     const margemLucro = receitas > 0 ? ((receitas - despesas) / receitas) * 100 : 0;
     
     // Calcular eficiência de irrigação
-    const sistemasAtivos = sistemasIrrigacao.filter(s => s.status === 'Ativo').length;
+    const sistemasAtivos = (sistemasIrrigacao || []).filter(s => String(s.status) === 'Ativo').length;
     const eficienciaIrrigacao = sistemasAtivos > 0 ? 85 : 0; // Valor estimado
     
     return {
       produtividade: {
         valor: produtividadeMedia,
         unidade: 'ton/ha',
-        variacao: 5.2,
+        variacao: 5.2, // Exemplo
         meta: 5.0,
         tendencia: produtividadeMedia > 4.5 ? 'up' : 'down'
       },
       custoHectare: {
         valor: custoHectare,
         unidade: 'R$/ha',
-        variacao: -2.1,
+        variacao: -2.1, // Exemplo
         meta: 3000,
         tendencia: custoHectare < 3000 ? 'up' : 'down'
       },
       lucratividade: {
         valor: margemLucro,
         unidade: '%',
-        variacao: 3.5,
+        variacao: 3.5, // Exemplo
         meta: 25,
         tendencia: margemLucro > 20 ? 'up' : 'down'
       },
       eficienciaIrrigacao: {
         valor: eficienciaIrrigacao,
         unidade: '%',
-        variacao: 4.2,
+        variacao: 4.2, // Exemplo
         meta: 90,
         tendencia: eficienciaIrrigacao > 80 ? 'up' : 'down'
       }
     };
   }
 
-  private static async calculateMetricsOffline(electric: any): Promise<DashboardMetrics> {
+  private static async calculateMetricsOffline(electric: Electric): Promise<DashboardMetrics> {
+    const alertasClimaticosPromise = electric.db.alertas_climaticos
+      ? electric.db.alertas_climaticos.findMany({ where: { synced: true } })
+      : Promise.resolve([]);
+
     const [talhoes, tarefas, itensEstoque, alertasClimaticos] = await Promise.all([
       electric.db.talhoes.findMany({ where: { synced: true } }),
       electric.db.tarefas.findMany({ where: { synced: true } }),
       electric.db.estoque_itens.findMany({ where: { synced: true } }),
-      electric.db.alertas_climaticos?.findMany({ where: { synced: true } }) || []
+      alertasClimaticosPromise
     ]);
     
-    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(t.area) || 0), 0);
-    const tarefasPendentes = tarefas.filter(t => ['Pendente', 'Em Andamento'].includes(t.status)).length;
+    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(String(t.area || '0')) || 0), 0);
+    const tarefasPendentes = tarefas.filter(t => ['Pendente', 'Em Andamento'].includes(String(t.status))).length;
     const itensEstoqueBaixo = itensEstoque.filter(item => 
-      (parseFloat(item.quantidade) || 0) <= (parseFloat(item.estoque_minimo) || 0)
+      (parseFloat(String(item.quantidade || '0')) || 0) <= (parseFloat(String(item.estoque_minimo || '0')) || 0)
     ).length;
-    const alertasAtivos = alertasClimaticos.filter(a => !a.resolvido).length + itensEstoqueBaixo;
+    const alertasAtivos = (alertasClimaticos || []).filter(a => !a.resolvido).length + itensEstoqueBaixo;
     
     return {
       totalTalhoes: talhoes.length,
@@ -758,12 +779,14 @@ export class DashboardService {
     };
   }
 
-  private static async calculateCustosOffline(electric: any): Promise<CustoCategoria[]> {
-    const transacoes = await electric.db.financeiro_transacoes?.findMany({ 
-      where: { synced: true, tipo: 'Despesa' } 
-    }) || [];
+  private static async calculateCustosOffline(electric: Electric): Promise<CustoCategoria[]> {
+    const transacoes = await (electric.db.financeiro_transacoes
+      ? electric.db.financeiro_transacoes.findMany({ 
+          where: { synced: true, tipo: 'Despesa' } 
+        })
+      : Promise.resolve([]));
     
-    const custoTotal = transacoes.reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+    const custoTotal = (transacoes || []).reduce((sum: number, t: Record<string, unknown>) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     
     if (custoTotal === 0) {
       return [];
@@ -786,8 +809,8 @@ export class DashboardService {
     }));
   }
 
-  private static calculateWeatherSummary(dadosClima: any[]): WeatherData {
-    if (dadosClima.length === 0) {
+  private static calculateWeatherSummary(dadosClima: Record<string, unknown>[]): WeatherData {
+    if (!dadosClima || dadosClima.length === 0) {
       return {
         disponivel: false,
         atual: {
@@ -804,59 +827,58 @@ export class DashboardService {
     }
     
     const dadoMaisRecente = dadosClima[dadosClima.length - 1];
-    
-    return {
+      return {
       disponivel: true,
       atual: {
-        temperatura: parseFloat(dadoMaisRecente.temperatura) || 0,
-        umidade: parseFloat(dadoMaisRecente.umidade) || 0,
-        precipitacao: parseFloat(dadoMaisRecente.precipitacao) || 0,
-        velocidade_vento: parseFloat(dadoMaisRecente.velocidade_vento) || 0,
-        descricao: dadoMaisRecente.descricao || 'Bom tempo',
-        data_ultima_leitura: dadoMaisRecente.data_coleta
+        temperatura: parseFloat(String(dadoMaisRecente.temperatura || '0')) || 0,
+        umidade: parseFloat(String(dadoMaisRecente.umidade || '0')) || 0,
+        precipitacao: parseFloat(String(dadoMaisRecente.precipitacao || '0')) || 0,
+        velocidade_vento: parseFloat(String(dadoMaisRecente.velocidade_vento || '0')) || 0,
+        descricao: String(dadoMaisRecente.descricao || 'Bom tempo'),
+        data_ultima_leitura: String(dadoMaisRecente.data_coleta || '')
       },
-      recomendacoes: [
+      recomendacoes: [ // Exemplos
         'Monitorar umidade do solo',
         'Verificar necessidade de irrigação'
       ],
-      alertas: []
+      alertas: [] // Exemplo, popular se necessário
     };
   }
 
-  private static calculateTaskSummary(tarefas: any[]): TaskSummary {
+  private static calculateTaskSummary(tarefas: Record<string, unknown>[]): TaskSummary {
     const hoje = new Date();
     const hojeStr = hoje.toISOString().split('T')[0];
     
     const tarefasHoje = tarefas.filter(t => 
-      t.data_inicio.split('T')[0] === hojeStr && 
-      !['Concluída', 'Cancelada'].includes(t.status)
+      String(t.data_inicio || '').split('T')[0] === hojeStr && 
+      !['Concluída', 'Cancelada'].includes(String(t.status || ''))
     ).length;
     
     const tarefasAtrasadas = tarefas.filter(t => 
-      new Date(t.data_fim) < hoje && 
-      !['Concluída', 'Cancelada'].includes(t.status)
+      new Date(String(t.data_fim || '')) < hoje && 
+      !['Concluída', 'Cancelada'].includes(String(t.status || ''))
     ).length;
     
     const proximas = tarefas
-      .filter(t => new Date(t.data_inicio) > hoje)
+      .filter(t => new Date(String(t.data_inicio || '')) > hoje)
       .slice(0, 5)
       .map(t => ({
-        id: t.id,
-        titulo: t.titulo,
-        data_inicio: t.data_inicio,
-        prioridade: t.prioridade || 'Média',
-        talhao_nome: t.talhao_nome || ''
+        id: String(t.id || ''),
+        titulo: String(t.titulo || ''),
+        data_inicio: String(t.data_inicio || ''),
+        prioridade: String(t.prioridade || 'Média'),
+        talhao_nome: String(t.talhao_nome || '')
       }));
     
-    const prioridadeCount = tarefas.reduce((acc, t) => {
-      const prioridade = t.prioridade || 'Média';
+    const prioridadeCount = tarefas.reduce((acc: Record<string, number>, t) => {
+      const prioridade: string = String(t.prioridade || 'Média');
       acc[prioridade] = (acc[prioridade] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
     
     const porPrioridade = Object.entries(prioridadeCount).map(([prioridade, total]) => ({
       prioridade,
-      total
+      total: total as number // total is already number from Record<string, number>
     }));
     
     return {
@@ -868,27 +890,26 @@ export class DashboardService {
   }
 
   private static calculateActiveAlerts(
-    talhoes: any[], 
-    tarefas: any[], 
-    itensEstoque: any[], 
-    transacoes: any[]
+    talhoes: Record<string, unknown>[], 
+    tarefas: Record<string, unknown>[], 
+    itensEstoque: Record<string, unknown>[]
   ): AlertaAtivo[] {
     const alertas: AlertaAtivo[] = [];
     
     // Alertas de estoque baixo
     itensEstoque.forEach(item => {
-      const quantidade = parseFloat(item.quantidade) || 0;
-      const estoqueMinimo = parseFloat(item.estoque_minimo) || 0;
+      const quantidade = parseFloat(String(item.quantidade || '0')) || 0;
+      const estoqueMinimo = parseFloat(String(item.estoque_minimo || '0')) || 0;
       
       if (quantidade <= estoqueMinimo) {
         alertas.push({
           id: generateId(),
           tipo: 'estoque_baixo',
           titulo: 'Estoque Baixo',
-          mensagem: `${item.nome}: ${quantidade} ${item.unidade}`,
+          mensagem: `${String(item.nome || 'Item desconhecido')}: ${quantidade} ${String(item.unidade || '')}`,
           nivel: quantidade === 0 ? 'critico' : 'alto',
           data_criacao: new Date().toISOString(),
-          item_relacionado: item.id,
+          item_relacionado: String(item.id || ''),
           acao_sugerida: 'Reabastecer estoque'
         });
       }
@@ -897,17 +918,18 @@ export class DashboardService {
     // Alertas de tarefas atrasadas
     const hoje = new Date();
     tarefas.forEach(tarefa => {
-      if (new Date(tarefa.data_fim) < hoje && !['Concluída', 'Cancelada'].includes(tarefa.status)) {
-        const diasAtraso = Math.floor((hoje.getTime() - new Date(tarefa.data_fim).getTime()) / (1000 * 60 * 60 * 24));
+      const dataFim = tarefa.data_fim ? new Date(String(tarefa.data_fim)) : null;
+      if (dataFim && dataFim < hoje && !['Concluída', 'Cancelada'].includes(String(tarefa.status || ''))) {
+        const diasAtraso = Math.floor((hoje.getTime() - dataFim.getTime()) / (1000 * 60 * 60 * 24));
         
         alertas.push({
           id: generateId(),
           tipo: 'tarefa_atrasada',
           titulo: 'Tarefa Atrasada',
-          mensagem: `${tarefa.titulo} - ${diasAtraso} dias de atraso`,
-          nivel: diasAtraso > 7 ? 'critico' : 'alto',
+          mensagem: `${String(tarefa.titulo || 'Tarefa sem título')} - ${diasAtraso} dias de atraso`,
+          nivel: diasAtraso > 7 ? 'critico' : (diasAtraso > 3 ? 'alto' : 'medio'),
           data_criacao: new Date().toISOString(),
-          item_relacionado: tarefa.id,
+          item_relacionado: String(tarefa.id || ''),
           acao_sugerida: 'Reagendar ou concluir tarefa'
         });
       }
@@ -917,56 +939,57 @@ export class DashboardService {
   }
 
   private static calculateFinancialSummary(
-    transacoes: any[], 
+    transacoes: Record<string, unknown>[], 
     dataInicio: Date, 
     dataFim: Date
   ): FinancialSummary {
-    const transacoesPeriodo = transacoes.filter(t => {
-      const dataTransacao = new Date(t.data_transacao);
-      return dataTransacao >= dataInicio && dataTransacao <= dataFim;
+    const transacoesPeriodo = (transacoes || []).filter(t => {
+      const dataTransacao = t.data_transacao ? new Date(String(t.data_transacao)) : null;
+      return dataTransacao && dataTransacao >= dataInicio && dataTransacao <= dataFim;
     });
     
     const receitas = transacoesPeriodo
-      .filter(t => t.tipo === 'Receita')
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+      .filter(t => String(t.tipo) === 'Receita')
+      .reduce((sum, t) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     
     const despesas = transacoesPeriodo
-      .filter(t => t.tipo === 'Despesa')
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+      .filter(t => String(t.tipo) === 'Despesa')
+      .reduce((sum, t) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     
     const lucro = receitas - despesas;
     const margemLucro = receitas > 0 ? (lucro / receitas) * 100 : 0;
     
     // Contas futuras
-    const contasReceber = transacoes
-      .filter(t => t.tipo === 'Receita' && t.status === 'Pendente' && new Date(t.data_vencimento) >= new Date())
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+    const hoje = new Date();
+    const contasReceber = (transacoes || [])
+      .filter(t => String(t.tipo) === 'Receita' && String(t.status) === 'Pendente' && (t.data_vencimento ? new Date(String(t.data_vencimento)) >= hoje : false))
+      .reduce((sum, t) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     
-    const contasPagar = transacoes
-      .filter(t => t.tipo === 'Despesa' && t.status === 'Pendente' && new Date(t.data_vencimento) >= new Date())
-      .reduce((sum, t) => sum + (parseFloat(t.valor) || 0), 0);
+    const contasPagar = (transacoes || [])
+      .filter(t => String(t.tipo) === 'Despesa' && String(t.status) === 'Pendente' && (t.data_vencimento ? new Date(String(t.data_vencimento)) >= hoje : false))
+      .reduce((sum, t) => sum + (parseFloat(String(t.valor || '0')) || 0), 0);
     
-    // Evolução mensal simplificada
+    // Evolução mensal simplificada (exemplo)
     const evolucaoMensal = [];
     for (let i = 5; i >= 0; i--) {
       const mes = new Date();
       mes.setMonth(mes.getMonth() - i);
       evolucaoMensal.push({
         mes: mes.toLocaleDateString('pt-BR', { month: 'short' }),
-        receitas: Math.random() * 10000,
-        despesas: Math.random() * 8000,
-        lucro: Math.random() * 2000
+        receitas: Math.random() * 10000, // Dados de exemplo
+        despesas: Math.random() * 8000,  // Dados de exemplo
+        lucro: Math.random() * 2000     // Dados de exemplo
       });
     }
     
-    // Gastos por categoria simplificado
-    const gastosPorCategoria = [
+    // Gastos por categoria simplificado (exemplo)
+    const gastosPorCategoria = despesas > 0 ? [
       { categoria: 'Sementes', total: despesas * 0.25 },
       { categoria: 'Fertilizantes', total: despesas * 0.30 },
       { categoria: 'Defensivos', total: despesas * 0.20 },
       { categoria: 'Combustível', total: despesas * 0.15 },
       { categoria: 'Mão de Obra', total: despesas * 0.10 }
-    ];
+    ] : [];
     
     return {
       receitas_periodo: receitas,
@@ -982,36 +1005,35 @@ export class DashboardService {
   }
 
   private static calculateProductivitySummary(
-    talhoes: any[], 
-    dataInicio: Date, 
-    dataFim: Date
+    talhoes: Record<string, unknown>[]
   ): ProductivitySummary {
-    const talhoesComProducao = talhoes.filter(t => t.produtividade_real > 0);
+    const talhoesComProducao = talhoes.filter(t => (parseFloat(String(t.produtividade_real || '0')) || 0) > 0);
     
     const producaoTotal = talhoesComProducao.reduce((sum, t) => 
-      sum + (parseFloat(t.produtividade_real) * parseFloat(t.area)), 0);
+      sum + ((parseFloat(String(t.produtividade_real || '0')) || 0) * (parseFloat(String(t.area || '0')) || 0)), 0);
     
-    const areaColhida = talhoesComProducao.reduce((sum, t) => sum + parseFloat(t.area), 0);
+    const areaColhida = talhoesComProducao.reduce((sum, t) => sum + (parseFloat(String(t.area || '0')) || 0), 0);
     
     const produtividadeMedia = areaColhida > 0 ? producaoTotal / areaColhida : 0;
     
     const detalhePorTalhao = talhoesComProducao.map(t => ({
-      talhao_id: t.id,
-      talhao_nome: t.nome,
-      cultura: t.cultura,
-      area: parseFloat(t.area),
-      producao: parseFloat(t.produtividade_real) * parseFloat(t.area),
-      produtividade: parseFloat(t.produtividade_real)
+      talhao_id: String(t.id || ''),
+      talhao_nome: String(t.nome || ''),
+      cultura: String(t.cultura || ''),
+      area: parseFloat(String(t.area || '0')) || 0,
+      producao: (parseFloat(String(t.produtividade_real || '0')) || 0) * (parseFloat(String(t.area || '0')) || 0),
+      produtividade: parseFloat(String(t.produtividade_real || '0')) || 0
     }));
     
+    // Evolução mensal simplificada (exemplo)
     const evolucaoMensal = [];
     for (let i = 5; i >= 0; i--) {
       const mes = new Date();
       mes.setMonth(mes.getMonth() - i);
       evolucaoMensal.push({
         mes: mes.toLocaleDateString('pt-BR', { month: 'short' }),
-        producao: Math.random() * 1000,
-        produtividade: Math.random() * 5
+        producao: Math.random() * 1000,    // Dados de exemplo
+        produtividade: Math.random() * 5 // Dados de exemplo
       });
     }
     
@@ -1020,7 +1042,7 @@ export class DashboardService {
       area_colhida_periodo: areaColhida,
       produtividade_media_periodo: produtividadeMedia,
       detalhe_por_talhao_periodo: detalhePorTalhao,
-      comparacao_com_anterior: {
+      comparacao_com_anterior: { // Dados de exemplo
         variacao_producao: 5.2,
         variacao_produtividade: 3.1
       },
@@ -1028,29 +1050,29 @@ export class DashboardService {
     };
   }
 
-  private static calculateInventorySummary(itensEstoque: any[]): InventorySummary {
+  private static calculateInventorySummary(itensEstoque: Record<string, unknown>[]): InventorySummary {
     const valorTotal = itensEstoque.reduce((sum, item) => {
-      const quantidade = parseFloat(item.quantidade) || 0;
-      const preco = parseFloat(item.preco_unitario) || 0;
+      const quantidade = parseFloat(String(item.quantidade || '0'));
+      const preco = parseFloat(String(item.preco_unitario || '0'));
       return sum + (quantidade * preco);
     }, 0);
     
     const itensEstoqueBaixo = itensEstoque.filter(item => 
-      (parseFloat(item.quantidade) || 0) <= (parseFloat(item.estoque_minimo) || 0)
+      (parseFloat(String(item.quantidade || '0')) || 0) <= (parseFloat(String(item.estoque_minimo || '0')) || 0)
     ).length;
     
-    // Itens sem movimentação (simplificado)
+    // Itens sem movimentação (simplificado, exemplo)
     const itensSemMovimentacao = Math.floor(itensEstoque.length * 0.1);
     
     // Categorias populares
-    const categorias = itensEstoque.reduce((acc, item) => {
-      const categoria = item.categoria || 'Outros';
+    const categoriasCount = itensEstoque.reduce((acc: Record<string, number>, item) => {
+      const categoria: string = String(item.categoria || 'Outros');
       acc[categoria] = (acc[categoria] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
-    
-    const categoriasPopulares = Object.entries(categorias)
-      .map(([categoria, total]) => ({ categoria, total }))
+
+    const categoriasPopulares = Object.entries(categoriasCount)
+      .map(([categoria, total]) => ({ categoria, total })) // total is already number
       .sort((a, b) => b.total - a.total)
       .slice(0, 5);
     
@@ -1069,7 +1091,7 @@ export class DashboardService {
         id: 'rel_prod_001',
         nome: 'Relatório de Produtividade',
         descricao: 'Análise detalhada da produtividade por talhão e cultura',
-        periodo: 'Dezembro 2024',
+        periodo: 'Dezembro 2024', // Exemplo
         tipo: 'PDF',
         status: 'Disponível',
         data_geracao: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
@@ -1079,7 +1101,7 @@ export class DashboardService {
         id: 'rel_fin_001',
         nome: 'Análise Financeira',
         descricao: 'Custos, receitas e margem de lucro por atividade',
-        periodo: 'Dezembro 2024',
+        periodo: 'Dezembro 2024', // Exemplo
         tipo: 'Excel',
         status: 'Disponível',
         data_geracao: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
@@ -1089,7 +1111,7 @@ export class DashboardService {
         id: 'rel_est_001',
         nome: 'Relatório de Estoque',
         descricao: 'Movimentação, saldo atual e previsão de necessidades',
-        periodo: 'Dezembro 2024',
+        periodo: 'Dezembro 2024', // Exemplo
         tipo: 'PDF',
         status: 'Disponível',
         data_geracao: new Date().toISOString(),
@@ -1219,38 +1241,53 @@ export class DashboardService {
     try {
       const pendingOps = await electric.db.pending_operations.findMany({
         where: {
-          table_name: 'relatorios',
+          // Considerar sincronizar outras tabelas se necessário
+          table_name: 'relatorios', 
           synced: false
         },
         orderBy: { created_at: 'asc' }
       });
 
       console.log(`🔄 Sincronizando ${pendingOps.length} operações pendentes do dashboard`);
-
       for (const op of pendingOps) {
         try {
-          const operationData = JSON.parse(op.data);
+          // Certifique-se de que op.data é uma string antes de JSON.parse
+          const operationData = JSON.parse(String(op.data || '{}')); 
           
           switch (op.operation) {
             case 'CREATE':
               await apiClient.post('/relatorios', operationData);
               break;
             case 'UPDATE':
-              await apiClient.put(`/relatorios/${operationData.id}`, operationData);
+              // Certifique-se que operationData.id existe e é uma string/número
+              if (operationData.id) {
+                await apiClient.put(`/relatorios/${String(operationData.id)}`, operationData);
+              } else {
+                console.warn(`⚠️ Operação UPDATE ignorada: ID ausente em dados pendentes ${op.id}`);
+              }
               break;
             case 'DELETE':
-              await apiClient.delete(`/relatorios/${operationData.id}`);
+              // Certifique-se que operationData.id existe e é uma string/número
+              if (operationData.id) {
+                await apiClient.delete(`/relatorios/${String(operationData.id)}`);
+              } else {
+                 console.warn(`⚠️ Operação DELETE ignorada: ID ausente em dados pendentes ${op.id}`);
+              }
               break;
+            default:
+              console.warn(`⚠️ Operação desconhecida encontrada: ${op.operation}`);
+              continue; // Pular para a próxima operação
           }
 
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: String(op.id) }, // Certifique-se que op.id é string
             data: { synced: true }
           });
 
-          console.log(`✅ Operação ${op.operation} sincronizada`);
+          console.log(`✅ Operação ${op.operation} para ${op.table_name} (ID: ${operationData.id || 'N/A'}) sincronizada`);
         } catch (syncError) {
-          console.error(`❌ Erro ao sincronizar operação ${op.id}:`, syncError);
+          console.error(`❌ Erro ao sincronizar operação ${op.id} (${op.operation} para ${op.table_name}):`, syncError);
+          // Considerar não marcar como synced ou ter uma estratégia de retry
         }
       }
     } catch (error) {

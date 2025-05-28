@@ -6,12 +6,22 @@ export interface User {
   email: string;
   phone?: string;
   plan: 'Gratuito' | 'Premium' | 'Enterprise';
+  plan_expires_at?: string;
+  payment_history?: Array<{
+    id: string;
+    amount: number;
+    currency: string;
+    date: string;
+    status: string;
+    plan: string;
+  }>;
   farm_name?: string;
   farm_address?: string;
   farm_area?: number;
   farm_coordinates?: string;
   profile_image?: string;
   is_active: boolean;
+  two_factor_enabled?: boolean;
   last_login?: string;
   created_at: string;
   updated_at: string;
@@ -34,6 +44,7 @@ export interface RegisterRequest {
   email: string;
   password: string;
   phone?: string;
+  plan?: 'Gratuito' | 'Premium' | 'Enterprise';
   farm_name?: string;
   farm_address?: string;
   farm_area?: number;
@@ -71,6 +82,14 @@ export interface ConfiguracaoUsuario {
   timezone_usuario: string;
   created_at: string;
   updated_at: string;
+  // Additional properties for configuracoes page compatibility
+  timezone?: string;
+  idioma?: string;
+  moeda?: string;
+  formato_data?: string;
+  sincronizacao_automatica?: boolean;
+  modo_offline?: boolean;
+  tema?: string;
 }
 
 export interface Talhao {
@@ -101,7 +120,8 @@ export interface ItemEstoque {
   id: string;
   user_id: string;
   nome: string;
-  categoria: 'Sementes' | 'Fertilizantes' | 'Defensivos' | 'Ferramentas' | 'Equipamentos' | 'Outros';
+  categoria: 'Sementes' | 'Fertilizantes' | 'Defensivos' | 'Ferramentas' | 'Equipamentos' | 'Combustível' | 'Medicamentos Veterinários' | 'Ração' | 'Materiais de Construção' | 'Outros';
+  subcategoria?: string;
   quantidade: number;
   unidade: string;
   estoque_minimo: number;
@@ -111,6 +131,7 @@ export interface ItemEstoque {
   data_validade?: string;
   localizacao?: string;
   observacoes?: string;
+  status?: 'Disponível' | 'Reservado' | 'Vencido' | 'Esgotado';
   ativo: boolean;
   created_at: string;
   updated_at: string;
@@ -132,6 +153,7 @@ export interface MovimentacaoEstoque {
 }
 
 export interface Tarefa {
+  progresso: number;
   id: string;
   user_id: string;
   talhao_id?: string;
@@ -150,6 +172,14 @@ export interface Tarefa {
   observacoes?: string;
   created_at: string;
   updated_at: string;
+  // Properties from TarefaService that might be missing or implicitly expected
+  synced?: boolean;
+  deleted?: boolean;
+  data_conclusao?: string;
+  motivo_cancelamento?: string;
+  data_cancelamento?: string;
+  data_inicio_real?: string;
+  talhao?: { nome?: string }; // From calculateAlertasFromData
 }
 
 export interface DadosClima {
@@ -170,10 +200,13 @@ export interface DadosClima {
   indice_uv?: number;
   visibilidade?: number;
   condicao_tempo?: string;
+  nebulosidade?: string;         // Added for clima page compatibility
   previsao_dias?: number;
   fonte_dados: string;
+  fonte?: string;                // Added for frontend compatibility (alias for fonte_dados)
   coordenadas?: string;
   data_leitura?: string;         // Added to match backend
+  data_coleta?: string;          // Added for clima page compatibility
   localizacao?: string;          // Added to match backend
   created_at: string;
   updated_at: string;
@@ -183,11 +216,14 @@ export interface PrevisaoClima {
   id?: string;
   data: string;
   condicao: string;
+  condicao_tempo?: string;        // Added for agenda page compatibility
   temperatura_min: number;         // Updated property name
   temperatura_max: number;         // Updated property name
   temp_min?: number;              // Keep for backward compatibility
   temp_max?: number;              // Keep for backward compatibility
   probabilidade_chuva: number;
+  precipitacao?: number;          // Added for clima page compatibility
+  velocidade_vento?: number;      // Added for clima page compatibility
   umidade?: number;
   vento_velocidade?: number;
   vento_direcao?: string;
@@ -199,10 +235,19 @@ export interface EstatsIrrigacao {
   sistemas_pausados: number;
   sistemas_ativos?: number;
   volume_total_hoje: number;
+  volume_hoje?: number;           // Added alias for clima page compatibility
+  volume_ontem?: number;          // Added for clima page compatibility
+  volume_semana?: number;         // Added for clima page compatibility
+  volume_mes?: number;            // Added for clima page compatibility
   volume_total_mes?: number;
   volume_total_ano?: number;
   economia_agua?: number;
   eficiencia_media?: number;
+  umidade_media?: number;         // Added for clima page compatibility
+  umidade_minima?: number;        // Added for clima page compatibility
+  umidade_maxima?: number;        // Added for clima page compatibility
+  custo_operacional?: number;     // Added for clima page compatibility
+  area_irrigada?: number;         // Added for clima page compatibility
 }
 
 export interface AlertaClimatico {
@@ -218,6 +263,7 @@ export interface AlertaClimatico {
   coordenadas?: string;
   recomendacao?: string;           // Added for component usage
   recomendacoes?: string[];
+  talhao_nome?: string;            // Added for clima page compatibility
   created_at: string;
 }
 
@@ -225,6 +271,7 @@ export interface SistemaIrrigacao {
   id: string;
   user_id: string;
   talhao_id: string;
+  talhao_nome?: string;            // Added for clima page compatibility
   nome: string;
   tipo: 'Aspersão' | 'Gotejamento' | 'Pivô Central' | 'Microaspersão' | 'Sulcos' | 'Outros';
   status: 'Ativo' | 'Inativo' | 'Manutenção' | 'Programado' | 'Pausado';
@@ -271,6 +318,23 @@ export interface PaginatedResponse<T> {
 
 export interface ApiError {
   error: string;
-  message: string;
+  message?: string;
   details?: unknown;
+  status?: number;
+  offline?: boolean;
+}
+
+// Auth Service Related Types
+export interface UpdateProfileRequest {
+  name?: string;
+  phone?: string;
+  farm_name?: string;
+  farm_address?: string;
+  farm_area?: number;
+  farm_coordinates?: string;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
 }

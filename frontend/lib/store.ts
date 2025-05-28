@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 import { User, Talhao, ItemEstoque, Tarefa } from './types';
 import AuthService from './services/auth.service';
 import { getElectric, setElectricData, getElectricData, syncData } from './electric';
@@ -9,7 +9,7 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<boolean>;
-  register: (userData: any) => Promise<boolean>;
+  register: (userData: Record<string, unknown>) => Promise<boolean>;
   logout: () => void;
   updateUser: (userData: Partial<User>) => void;
   checkAuth: () => void;
@@ -113,7 +113,7 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
-      register: async (userData: any) => {
+      register: async (userData: Record<string, unknown>) => {
         set({ isLoading: true });
         try {
           const response = await AuthService.register(userData);

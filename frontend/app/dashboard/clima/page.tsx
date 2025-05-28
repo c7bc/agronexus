@@ -10,9 +10,7 @@ import {
   useSistemasIrrigacao, 
   useIrrigacaoStats, 
   useAlertasClimaticos,
-  useCreateSistemaIrrigacao,
   useUpdateSistemaIrrigacao,
-  useCreateRegistroIrrigacao,
   useSyncData
 } from "@/lib/hooks";
 import { format, parseISO } from "date-fns";
@@ -22,7 +20,6 @@ import { toast } from "@/components/ui/use-toast";
 export default function ClimaPage() {
   const [activeTab, setActiveTab] = useState("clima");
   const [isMounted, setIsMounted] = useState(false);
-  const [selectedSistema, setSelectedSistema] = useState<string | null>(null);
 
   useEffect(() => {
     setIsMounted(true);
@@ -65,29 +62,10 @@ export default function ClimaPage() {
   } = useAlertasClimaticos();
 
   // Mutations
-  const createSistemaMutation = useCreateSistemaIrrigacao();
   const updateSistemaMutation = useUpdateSistemaIrrigacao();
-  const createRegistroMutation = useCreateRegistroIrrigacao();
   const syncMutation = useSyncData();
 
   // Handlers
-  const handleCreateSistema = async (data: any) => {
-    try {
-      await createSistemaMutation.mutateAsync(data);
-      toast({
-        title: "Sistema criado",
-        description: "Sistema de irrigação criado com sucesso",
-      });
-      refetchSistemas();
-    } catch (error) {
-      toast({
-        title: "Erro",
-        description: "Erro ao criar sistema de irrigação",
-        variant: "destructive",
-      });
-    }
-  };
-
   const handleToggleSistema = async (sistemaId: string, novoStatus: string) => {
     try {
       await updateSistemaMutation.mutateAsync({
@@ -100,7 +78,7 @@ export default function ClimaPage() {
       });
       refetchSistemas();
       refetchStats();
-    } catch (error) {
+    } catch {
       toast({
         title: "Erro",
         description: "Erro ao atualizar status do sistema",
@@ -122,7 +100,7 @@ export default function ClimaPage() {
       refetchSistemas();
       refetchStats();
       refetchAlertas();
-    } catch (error) {
+    } catch {
       toast({
         title: "Erro na sincronização",
         description: "Erro ao sincronizar dados",
@@ -179,14 +157,6 @@ export default function ClimaPage() {
   const formatDateTime = (dateString: string) => {
     try {
       return format(parseISO(dateString), "dd/MM/yyyy HH:mm", { locale: ptBR });
-    } catch {
-      return dateString;
-    }
-  };
-
-  const formatTime = (dateString: string) => {
-    try {
-      return format(parseISO(dateString), "HH:mm", { locale: ptBR });
     } catch {
       return dateString;
     }
@@ -589,7 +559,7 @@ export default function ClimaPage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-gray-600">Mínima</span>
-                      <span className={`font-medium ${getUmidadeColor(irrigacaoStats.umidade_minima)}`}>
+                      <span className={`font-medium ${getUmidadeColor(irrigacaoStats.umidade_minima || 0)}`}>
                         {irrigacaoStats.umidade_minima}%
                       </span>
                     </div>

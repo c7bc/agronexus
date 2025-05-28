@@ -1,6 +1,6 @@
 import { apiClient } from '../api-client';
 import { Tarefa, PaginatedResponse } from '../types';
-import { initElectric, getElectric, setElectricData, getElectricData, generateId } from '../electric';
+import { getElectric, setElectricData, getElectricData, generateId } from '../electric';
 
 export interface CreateTarefaRequest {
   talhao_id?: string;
@@ -18,7 +18,7 @@ export interface CreateTarefaRequest {
   observacoes?: string;
 }
 
-export interface UpdateTarefaRequest extends Partial<CreateTarefaRequest> {}
+export type UpdateTarefaRequest = Partial<CreateTarefaRequest>
 
 export interface TarefaFilters {
   page?: number;
@@ -177,7 +177,7 @@ export class TarefaService {
       if (electric) {
         try {
           // Construir query baseada nos filtros
-          let whereClause: any = { synced: true, deleted: { not: true } };
+          let whereClause: Record<string, unknown> = { synced: true, deleted: { not: true } };
           
           if (filters.talhao_id) {
             whereClause.talhao_id = filters.talhao_id;
@@ -200,7 +200,7 @@ export class TarefaService {
           }
           
           if (filters.data_inicio || filters.data_fim) {
-            const dateFilter: any = {};
+            const dateFilter: { gte?: Date; lte?: Date } = {};
             if (filters.data_inicio) dateFilter.gte = new Date(filters.data_inicio);
             if (filters.data_fim) dateFilter.lte = new Date(filters.data_fim);
             whereClause.data_inicio = dateFilter;
@@ -266,7 +266,7 @@ export class TarefaService {
           }
           
           // Determinar ordenação
-          let orderBy: any = { data_inicio: 'asc' };
+          let orderBy: Record<string, 'asc' | 'desc'> = { data_inicio: 'asc' };
           if (filters.sort_by) {
             orderBy = { [filters.sort_by]: filters.sort_order || 'asc' };
           }
@@ -290,7 +290,7 @@ export class TarefaService {
             const totalPages = Math.ceil(total / limit);
             
             return {
-              data: offlineData as Tarefa[],
+              data: offlineData as unknown as Tarefa[],
               pagination: {
                 page: filters.page || 1,
                 limit: limit,
@@ -366,7 +366,7 @@ export class TarefaService {
           
           if (offlineData) {
             console.log('🔌 Usando tarefa offline do ElectricSQL');
-            return offlineData as Tarefa;
+            return offlineData as unknown as Tarefa;
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar tarefa offline:', electricError);
@@ -453,7 +453,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa criada offline - pendente sync');
           
-          return localTarefa as Tarefa;
+          return localTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro na criação offline:', electricError);
           throw error;
@@ -542,7 +542,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa atualizada offline - pendente sync');
           
-          return updatedTarefa as Tarefa;
+          return updatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro na atualização offline:', electricError);
           throw error;
@@ -653,7 +653,7 @@ export class TarefaService {
           });
           
           if (tarefas.length > 0) {
-            const stats = this.calculateStatsFromData(tarefas);
+            const stats = this.calculateStatsFromData(tarefas as unknown as Tarefa[]);
             
             // Cache stats calculadas
             await setElectricData('tarefas_stats_offline', stats);
@@ -750,13 +750,9 @@ export class TarefaService {
             status: status,
             observacoes: observacao || currentTarefa.observacoes,
             synced: false,
-            updated_at: new Date()
+            updated_at: new Date(),
+            ...(status === 'Concluída' && { data_conclusao: new Date().toISOString() })
           };
-          
-          // Se está sendo concluída, adicionar data de conclusão
-          if (status === 'Concluída') {
-            updatedTarefa.data_conclusao = new Date().toISOString();
-          }
           
           await electric.db.tarefas.update({
             where: { id: id },
@@ -777,7 +773,7 @@ export class TarefaService {
           
           console.log('🔌 Status atualizado offline - pendente sync');
           
-          return updatedTarefa as Tarefa;
+          return updatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro na atualização de status offline:', electricError);
           throw error;
@@ -861,7 +857,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa iniciada offline - pendente sync');
           
-          return updatedTarefa as Tarefa;
+          return updatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro ao iniciar tarefa offline:', electricError);
           throw error;
@@ -954,7 +950,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa concluída offline - pendente sync');
           
-          return updatedTarefa as Tarefa;
+          return updatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro ao concluir tarefa offline:', electricError);
           throw error;
@@ -1038,7 +1034,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa cancelada offline - pendente sync');
           
-          return updatedTarefa as Tarefa;
+          return updatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro ao cancelar tarefa offline:', electricError);
           throw error;
@@ -1082,7 +1078,7 @@ export class TarefaService {
             }
           });
           
-          const alertas = this.calculateAlertasFromData(tarefas);
+          const alertas = this.calculateAlertasFromData(tarefas as unknown as (Tarefa & { talhao?: { nome?: string } })[]);
           
           // Cache alertas calculados
           await setElectricData('tarefas_alertas_offline', alertas);
@@ -1162,7 +1158,7 @@ export class TarefaService {
           
           if (tarefas && tarefas.length > 0) {
             console.log('🔌 Usando tarefas do calendário offline');
-            return tarefas as Tarefa[];
+            return tarefas as unknown as Tarefa[];
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar tarefas do calendário offline:', electricError);
@@ -1268,7 +1264,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa duplicada offline - pendente sync');
           
-          return duplicatedTarefa as Tarefa;
+          return duplicatedTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro na duplicação offline:', electricError);
           throw error;
@@ -1281,7 +1277,7 @@ export class TarefaService {
 
   // Obter templates de tarefas - Offline First
   static async getTemplates(): Promise<TarefaTemplate[]> {
-    const electric = getElectric();
+    // const electric = getElectric();
     
     try {
       // Tentar busca online primeiro
@@ -1431,7 +1427,7 @@ export class TarefaService {
           
           console.log('🔌 Tarefa criada de template offline - pendente sync');
           
-          return novaTarefa as Tarefa;
+          return novaTarefa as unknown as Tarefa;
         } catch (electricError) {
           console.error('❌ Erro na criação de template offline:', electricError);
           throw error;
@@ -1481,7 +1477,7 @@ export class TarefaService {
       // Calcular relatório offline
       if (electric) {
         try {
-          let whereClause: any = {
+          const whereClause: Record<string, unknown> = {
             synced: true,
             deleted: { not: true },
             data_inicio: {
@@ -1502,7 +1498,7 @@ export class TarefaService {
             where: whereClause
           });
           
-          const relatorio = this.calculateRelatorioFromData(tarefas);
+          const relatorio = this.calculateRelatorioFromData(tarefas as unknown as Tarefa[]);
           
           // Cache relatório calculado
           const cacheKey = `relatorio_producao_${JSON.stringify(filtros)}_offline`;
@@ -1540,7 +1536,7 @@ export class TarefaService {
   // Métodos privados auxiliares
 
   // Calcular estatísticas a partir dos dados
-  private static calculateStatsFromData(tarefas: any[]): TarefaStats {
+  private static calculateStatsFromData(tarefas: Tarefa[]): TarefaStats {
     const totalTarefas = tarefas.length;
     
     const pendentes = tarefas.filter(t => t.status === 'Pendente').length;
@@ -1554,8 +1550,8 @@ export class TarefaService {
       t.data_fim && new Date(t.data_fim) < hoje
     ).length;
     
-    const custoTotalEstimado = tarefas.reduce((sum, t) => sum + (parseFloat(t.custo_estimado) || 0), 0);
-    const custoTotalReal = tarefas.reduce((sum, t) => sum + (parseFloat(t.custo_real) || 0), 0);
+    const custoTotalEstimado = tarefas.reduce((sum, t) => sum + (parseFloat(String(t.custo_estimado || 0)) || 0), 0);
+    const custoTotalReal = tarefas.reduce((sum, t) => sum + (parseFloat(String(t.custo_real || 0)) || 0), 0);
     
     const taxaConclusao = totalTarefas > 0 ? (concluidas / totalTarefas) * 100 : 0;
     
@@ -1563,7 +1559,7 @@ export class TarefaService {
     const tempoMedioConclusao = tarefasConcluidas.length > 0 
       ? tarefasConcluidas.reduce((sum, t) => {
           const inicio = new Date(t.data_inicio);
-          const fim = new Date(t.data_conclusao);
+          const fim = new Date(t.data_conclusao as unknown as string);
           return sum + (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60); // horas
         }, 0) / tarefasConcluidas.length
       : 0;
@@ -1605,7 +1601,7 @@ export class TarefaService {
       
       const tarefasConcluidas = tarefas.filter(t => {
         if (!t.data_conclusao) return false;
-        const dataConclusao = new Date(t.data_conclusao);
+        const dataConclusao = new Date(t.data_conclusao as unknown as string);
         return dataConclusao >= inicioSemana && dataConclusao < fimSemana;
       }).length;
       
@@ -1635,10 +1631,9 @@ export class TarefaService {
   }
 
   // Calcular alertas a partir dos dados
-  private static calculateAlertasFromData(tarefas: any[]): AlertaTarefa[] {
+  private static calculateAlertasFromData(tarefas: (Tarefa & { talhao?: { nome?: string } })[]): AlertaTarefa[] {
     const alertas: AlertaTarefa[] = [];
     const hoje = new Date();
-    const amanha = new Date(hoje.getTime() + (24 * 60 * 60 * 1000));
     const proximaSemana = new Date(hoje.getTime() + (7 * 24 * 60 * 60 * 1000));
     
     tarefas.forEach(tarefa => {
@@ -1694,14 +1689,14 @@ export class TarefaService {
       
       // Tarefas com custo excedido
       if (tarefa.custo_real && tarefa.custo_estimado && 
-          parseFloat(tarefa.custo_real) > parseFloat(tarefa.custo_estimado) * 1.2) {
+          parseFloat(String(tarefa.custo_real)) > parseFloat(String(tarefa.custo_estimado)) * 1.2) {
         alertas.push({
           id: generateId(),
           tarefa_id: tarefa.id,
           titulo: tarefa.titulo,
                    tipo: 'custo_excedido',
-          custo_estimado: parseFloat(tarefa.custo_estimado),
-          custo_real: parseFloat(tarefa.custo_real),
+          custo_estimado: parseFloat(String(tarefa.custo_estimado)),
+          custo_real: parseFloat(String(tarefa.custo_real)),
           severidade: 'media',
           talhao_nome: tarefa.talhao?.nome,
           responsavel: tarefa.responsavel
@@ -1713,7 +1708,7 @@ export class TarefaService {
   }
 
   // Calcular relatório de produção a partir dos dados
-  private static calculateRelatorioFromData(tarefas: any[]): RelatorioProducao {
+  private static calculateRelatorioFromData(tarefas: Tarefa[]): RelatorioProducao {
     const totalTarefas = tarefas.length;
     const tarefasConcluidas = tarefas.filter(t => t.status === 'Concluída').length;
     const taxaConclusao = totalTarefas > 0 ? (tarefasConcluidas / totalTarefas) * 100 : 0;
@@ -1723,23 +1718,30 @@ export class TarefaService {
     const tempoMedioConclusao = tarefasComTempo.length > 0 
       ? tarefasComTempo.reduce((sum, t) => {
           const inicio = new Date(t.data_inicio);
-          const fim = new Date(t.data_conclusao);
+          const fim = new Date(t.data_conclusao!);
           return sum + (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60); // horas
         }, 0) / tarefasComTempo.length
       : 0;
     
     // Custo total
-    const custoTotal = tarefas.reduce((sum, t) => sum + (parseFloat(t.custo_real) || 0), 0);
+    const custoTotal = tarefas.reduce((sum, t) => sum + (parseFloat(String(t.custo_real)) || 0), 0);
     
     // Economia gerada (diferença entre estimado e real quando real < estimado)
     const economiaGerada = tarefas.reduce((sum, t) => {
-      const estimado = parseFloat(t.custo_estimado) || 0;
-      const real = parseFloat(t.custo_real) || 0;
+      const estimado = parseFloat(String(t.custo_estimado)) || 0;
+      const real = parseFloat(String(t.custo_real)) || 0;
       return sum + (estimado > real ? estimado - real : 0);
     }, 0);
     
     // Detalhes por tipo
-    const tiposMap = new Map<string, any>();
+    interface TipoDetail {
+      tipo: string;
+      total: number;
+      concluidas: number;
+      tempoTotal: number;
+      custoTotal: number;
+    }
+    const tiposMap = new Map<string, TipoDetail>();
     tarefas.forEach(t => {
       if (!t.tipo) return;
       
@@ -1753,7 +1755,7 @@ export class TarefaService {
         });
       }
       
-      const tipo = tiposMap.get(t.tipo);
+      const tipo = tiposMap.get(t.tipo)!;
       tipo.total += 1;
       
       if (t.status === 'Concluída') {
@@ -1766,7 +1768,7 @@ export class TarefaService {
         }
       }
       
-      tipo.custoTotal += parseFloat(t.custo_real) || 0;
+      tipo.custoTotal += parseFloat(String(t.custo_real)) || 0;
     });
     
     const detalhesPorTipo = Array.from(tiposMap.values()).map(tipo => ({
@@ -1779,7 +1781,13 @@ export class TarefaService {
     }));
     
     // Detalhes por responsável
-    const responsaveisMap = new Map<string, any>();
+    interface ResponsavelDetail {
+      responsavel: string;
+      total: number;
+      concluidas: number;
+      tempoTotal: number;
+    }
+    const responsaveisMap = new Map<string, ResponsavelDetail>();
     tarefas.forEach(t => {
       if (!t.responsavel) return;
       
@@ -1792,7 +1800,7 @@ export class TarefaService {
         });
       }
       
-      const responsavel = responsaveisMap.get(t.responsavel);
+      const responsavel = responsaveisMap.get(t.responsavel)!;
       responsavel.total += 1;
       
       if (t.status === 'Concluída') {
@@ -1847,7 +1855,7 @@ export class TarefaService {
 
       for (const op of pendingOps) {
         try {
-          const operationData = JSON.parse(op.data);
+          const operationData = JSON.parse(String(op.data));
           
           switch (op.operation) {
             case 'CREATE':
@@ -1892,7 +1900,7 @@ export class TarefaService {
 
           // Marcar como sincronizado
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: op.id as string },
             data: { synced: true }
           });
 
@@ -1943,7 +1951,7 @@ export class TarefaService {
 
       return {
         pendingOperations: pendingCount,
-        lastSync: lastSyncOp?.updated_at || null,
+        lastSync: lastSyncOp?.updated_at ? new Date(lastSyncOp.updated_at as string) : null,
         hasConflicts
       };
     } catch (error) {

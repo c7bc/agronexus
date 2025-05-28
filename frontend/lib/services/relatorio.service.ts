@@ -1,5 +1,80 @@
-import { getElectric, setElectricData, getElectricData, generateId } from '@/lib/electric';
+import { getElectric, setElectricData, getElectricData, generateId, Electric } from '@/lib/electric';
 import apiClient from '@/lib/api-client';
+import { PaginatedResponse, Talhao, ItemEstoque, Tarefa, SistemaIrrigacao } from '@/lib/types';
+
+// Additional interfaces for financial and irrigation data (not defined in types.ts)
+export interface TransacaoFinanceira {
+  id: string;
+  user_id: string;
+  tipo: 'Receita' | 'Despesa';
+  categoria: string;
+  valor: number;
+  data: string;
+  descricao?: string;
+  talhao_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// Define interfaces for report data structures
+export interface TalhaoProducao {
+  id: string;
+  nome: string;
+  cultura: string;
+  area: number;
+  producao: number;
+  produtividade: number;
+  status: string;
+}
+
+export interface ItemEstoqueAlerta {
+  id: string;
+  nome: string;
+  categoria: string;
+  quantidade: number;
+  estoque_minimo: number;
+  tipo_alerta: string;
+}
+
+export interface DistribuicaoCusto {
+  categoria: string;
+  valor: number;
+  percentual: number;
+}
+
+export interface FluxoCaixaMensal {
+  mes: string;
+  receitas: number;
+  despesas: number;
+  saldo: number;
+}
+
+export interface DadosClimaticos {
+  temperatura: number;
+  precipitacao: number;
+  umidade: number;
+  data: string;
+}
+
+// Define Relatorio interface
+export interface Relatorio {
+  id: string;
+  user_id: string;
+  nome: string;
+  tipo: 'geral' | 'producao' | 'estoque' | 'financeiro' | 'tarefas' | 'clima' | 'sustentabilidade';
+  descricao?: string;
+  periodo: 'diario' | 'semanal' | 'mensal' | 'trimestral' | 'anual' | 'personalizado';
+  formato: 'JSON' | 'PDF' | 'Excel' | 'CSV';
+  status: 'Agendado' | 'Processando' | 'Disponível' | 'Erro' | 'Gerando';
+  data_inicio?: string;
+  data_fim?: string;
+  parametros?: Record<string, unknown>;
+  automatico?: boolean;
+  frequencia?: 'diaria' | 'semanal' | 'mensal';
+  conteudo_gerado?: RelatorioContent;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface CreateRelatorioRequest {
   nome: string;
@@ -9,12 +84,14 @@ export interface CreateRelatorioRequest {
   formato?: 'JSON' | 'PDF' | 'Excel' | 'CSV';
   data_inicio?: string;
   data_fim?: string;
-  parametros?: Record<string, any>;
+  parametros?: Record<string, unknown>;
   automatico?: boolean;
   frequencia?: 'diaria' | 'semanal' | 'mensal';
 }
 
-export interface UpdateRelatorioRequest extends Partial<CreateRelatorioRequest> {}
+export interface UpdateRelatorioRequest extends Partial<CreateRelatorioRequest> {
+  id: string; // Required field to identify which report to update
+}
 
 export interface RelatorioFilters {
   page?: number;
@@ -57,19 +134,19 @@ export interface RelatorioContent {
   };
   detalhes_producao?: {
     producao_mensal: Array<{ mes: string; producao_total: string; }>;
-    talhoes_produtivos: Array<any>;
+    talhoes_produtivos: Array<TalhaoProducao>;
     media_produtividade: string;
   };
   detalhes_estoque?: {
     valor_total_estoque: string;
-    itens_por_categoria: Array<any>;
-    alertas_estoque: Array<any>;
+    itens_por_categoria: Array<{ categoria: string; quantidade: number; valor: number; }>;
+    alertas_estoque: Array<ItemEstoqueAlerta>;
   };
   detalhes_financeiro?: {
     receitas_totais: string;
     despesas_totais: string;
-    distribuicao_custos: Array<any>;
-    fluxo_caixa_mensal: Array<any>;
+    distribuicao_custos: Array<DistribuicaoCusto>;
+    fluxo_caixa_mensal: Array<FluxoCaixaMensal>;
   };
   detalhes_tarefas?: {
     total_tarefas: number;
@@ -78,7 +155,7 @@ export interface RelatorioContent {
     eficiencia_operacional: string;
   };
   detalhes_clima?: {
-    dados_climaticos: any;
+    dados_climaticos: DadosClimaticos;
     consumo_agua: string;
     eficiencia_irrigacao: string;
   };
@@ -131,7 +208,7 @@ export class RelatorioService {
       // Fallback para ElectricSQL
       if (electric) {
         try {
-          const whereClause: any = { synced: true };
+          const whereClause: Record<string, unknown> = { synced: true };
           
           if (filters.tipo) whereClause.tipo = filters.tipo;
           if (filters.status) whereClause.status = filters.status;
@@ -149,12 +226,12 @@ export class RelatorioService {
             console.log('🔌 Usando relatórios do ElectricSQL');
             
             return {
-              data: offlineData as Relatorio[],
+              data: offlineData as unknown as Relatorio[],
               pagination: {
                 page: filters.page || 1,
                 limit: filters.limit || 50,
                 total: offlineData.length,
-                pages: Math.ceil(offlineData.length / (filters.limit || 50))
+                total_pages: Math.ceil(offlineData.length / (filters.limit || 50))
               }
             };
           }
@@ -210,7 +287,7 @@ export class RelatorioService {
           
           if (offlineData) {
             console.log('🔌 Usando relatório do ElectricSQL');
-            return offlineData as Relatorio;
+            return offlineData as unknown as Relatorio;
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar relatório offline:', electricError);
@@ -260,7 +337,7 @@ export class RelatorioService {
           const agora = new Date();
           
           // Calcular período
-          const { dataInicio, dataFim } = this.calculatePeriodDates(
+          const { dataInicio, dataFim } = RelatorioService.calculatePeriodDates(
             data.periodo, 
             data.data_inicio, 
             data.data_fim
@@ -269,33 +346,38 @@ export class RelatorioService {
           // Criar relatório inicial
           const relatorioLocal: Relatorio = {
             id: relatorioId,
+            user_id: 'current-user', // TODO: Get from auth context
             nome: data.nome,
             tipo: data.tipo,
             descricao: data.descricao || '',
             periodo: data.periodo,
             formato: data.formato || 'JSON',
-            periodo_inicio: dataInicio.toISOString(),
-            periodo_fim: dataFim.toISOString(),
+            data_inicio: dataInicio.toISOString(),
+            data_fim: dataFim.toISOString(),
             status: 'Processando',
-            data_geracao: agora.toISOString(),
-            parametros: JSON.stringify(data.parametros || {}),
+            parametros: data.parametros || {},
             automatico: data.automatico || false,
-            frequencia: data.frequencia || '',
-            conteudo_gerado: {},
-            synced: false,
-            created_at: agora,
-            updated_at: agora
+            frequencia: data.frequencia,
+            conteudo_gerado: {
+              nome_relatorio: data.nome,
+              tipo_relatorio: data.tipo,
+              periodo_inicio_real: dataInicio.toISOString().split('T')[0],
+              periodo_fim_real: dataFim.toISOString().split('T')[0],
+              data_geracao_conteudo: agora.toISOString()
+            },
+            created_at: agora.toISOString(),
+            updated_at: agora.toISOString()
           };
           
           // Salvar no ElectricSQL
           await electric.db.relatorios.create({
-            data: relatorioLocal
+            data: relatorioLocal as unknown as Record<string, unknown>
           });
           
           // Gerar conteúdo do relatório offline
           setTimeout(async () => {
             try {
-              const conteudoGerado = await this.generateReportContentOffline(
+              const conteudoGerado = await RelatorioService.generateReportContentOffline(
                 relatorioLocal, 
                 dataInicio, 
                 dataFim,
@@ -359,7 +441,7 @@ export class RelatorioService {
     relatorio: Relatorio,
     dataInicio: Date,
     dataFim: Date,
-    electric: any
+    electric: Electric
   ): Promise<RelatorioContent> {
     try {
       console.log(`🔄 Gerando relatório offline: ${relatorio.tipo}`);
@@ -378,13 +460,13 @@ export class RelatorioService {
             ]
           }
         }),
-        electric.db.financeiro_transacoes?.findMany({
+        electric.db.transacao_financeira?.findMany({
           where: {
             synced: true,
-            data_transacao: { gte: dataInicio, lte: dataFim }
+            data: { gte: dataInicio.toISOString(), lte: dataFim.toISOString() }
           }
         }) || [],
-        electric.db.sistemas_irrigacao?.findMany({ where: { synced: true } }) || []
+        electric.db.sistema_irrigacao?.findMany({ where: { synced: true } }) || []
       ]);
       
       // Dados base do relatório
@@ -399,45 +481,65 @@ export class RelatorioService {
       };
       
       // Gerar KPIs automaticamente
-      conteudo.kpis_principais = await this.generateKPIsOffline(
-        talhoes, 
-        itensEstoque, 
-        tarefas, 
-        transacoes, 
-        sistemasIrrigacao
+      conteudo.kpis_principais = await RelatorioService.generateKPIsOffline(
+        talhoes as unknown as Talhao[], 
+        itensEstoque as unknown as ItemEstoque[], 
+        tarefas as unknown as Tarefa[], 
+        transacoes as unknown as TransacaoFinanceira[], 
+        sistemasIrrigacao as unknown as SistemaIrrigacao[]
       );
       
       // Gerar conteúdo específico por tipo
       switch (relatorio.tipo) {
         case 'geral':
-          conteudo.resumo_executivo = this.generateResumoExecutivo(
-            talhoes, itensEstoque, tarefas, transacoes
+          conteudo.resumo_executivo = RelatorioService.generateResumoExecutivo(
+            talhoes as unknown as Talhao[], 
+            itensEstoque as unknown as ItemEstoque[], 
+            tarefas as unknown as Tarefa[], 
+            transacoes as unknown as TransacaoFinanceira[]
           );
           break;
           
         case 'producao':
-          conteudo.detalhes_producao = this.generateDetalhesProducao(talhoes, dataInicio, dataFim);
+          conteudo.detalhes_producao = RelatorioService.generateDetalhesProducao(
+            talhoes as unknown as Talhao[], 
+            dataInicio, 
+            dataFim
+          );
           break;
           
         case 'estoque':
-          conteudo.detalhes_estoque = this.generateDetalhesEstoque(itensEstoque);
+          conteudo.detalhes_estoque = RelatorioService.generateDetalhesEstoque(
+            itensEstoque as unknown as ItemEstoque[]
+          );
           break;
           
         case 'financeiro':
-          conteudo.detalhes_financeiro = this.generateDetalhesFinanceiro(transacoes, dataInicio, dataFim);
+          conteudo.detalhes_financeiro = RelatorioService.generateDetalhesFinanceiro(
+            transacoes as unknown as TransacaoFinanceira[], 
+            dataInicio, 
+            dataFim
+          );
           break;
           
         case 'tarefas':
-          conteudo.detalhes_tarefas = this.generateDetalhesTarefas(tarefas);
+          conteudo.detalhes_tarefas = RelatorioService.generateDetalhesTarefas(
+            tarefas as unknown as Tarefa[]
+          );
           break;
           
         case 'clima':
-          conteudo.detalhes_clima = await this.generateDetalhesClima(sistemasIrrigacao, electric, dataInicio, dataFim);
+          conteudo.detalhes_clima = await RelatorioService.generateDetalhesClima(
+            sistemasIrrigacao as unknown as SistemaIrrigacao[], 
+            electric, 
+            dataInicio, 
+            dataFim
+          );
           break;
       }
       
       // Gerar recomendações baseadas nos dados
-      conteudo.recomendacoes = this.generateRecomendacoes(conteudo);
+      conteudo.recomendacoes = RelatorioService.generateRecomendacoes(conteudo);
       
       console.log('✅ Conteúdo do relatório gerado offline');
       return conteudo;
@@ -445,24 +547,25 @@ export class RelatorioService {
       console.error('❌ Erro na geração de conteúdo offline:', error);
       throw error;
     }
-  }
-
-  // Gerar KPIs offline
+  }  // Gerar KPIs offline
   static async generateKPIsOffline(
-    talhoes: any[], 
-    itensEstoque: any[], 
-    tarefas: any[], 
-    transacoes: any[], 
-    sistemasIrrigacao: any[]
+    talhoes: Talhao[], 
+    itensEstoque: ItemEstoque[], 
+    tarefas: Tarefa[], 
+    transacoes: TransacaoFinanceira[], 
+    sistemasIrrigacao: SistemaIrrigacao[]
   ): Promise<KPI[]> {
     const kpis: KPI[] = [];
     const agora = new Date();
     
+    // Acknowledgment of unused parameters for future implementation
+    void sistemasIrrigacao; // Will be used for irrigation efficiency KPIs in the future
+    
     // KPI: Produtividade Média
-    const talhoesComProducao = talhoes.filter(t => t.produtividade_real > 0);
+    const talhoesComProducao = talhoes.filter(t => (t.produtividade_real || 0) > 0);
     if (talhoesComProducao.length > 0) {
       const produtividadeMedia = talhoesComProducao.reduce((sum, t) => 
-        sum + parseFloat(t.produtividade_real), 0) / talhoesComProducao.length;
+        sum + (t.produtividade_real || 0), 0) / talhoesComProducao.length;
       
       kpis.push({
         id: generateId(),
@@ -480,7 +583,7 @@ export class RelatorioService {
     
     // KPI: Eficiência de Estoque
     const itensEstoqueBaixo = itensEstoque.filter(item => 
-      parseFloat(item.quantidade) <= parseFloat(item.estoque_minimo || '0')
+      (item.quantidade || 0) <= (item.estoque_minimo || 0)
     ).length;
     const eficienciaEstoque = itensEstoque.length > 0 
       ? ((itensEstoque.length - itensEstoqueBaixo) / itensEstoque.length) * 100 
@@ -519,9 +622,9 @@ export class RelatorioService {
     // KPI: Margem de Lucro (se há transações)
     if (transacoes.length > 0) {
       const receitas = transacoes.filter(t => t.tipo === 'Receita').reduce((sum, t) => 
-        sum + parseFloat(t.valor), 0);
+        sum + t.valor, 0);
       const despesas = transacoes.filter(t => t.tipo === 'Despesa').reduce((sum, t) => 
-        sum + parseFloat(t.valor), 0);
+        sum + t.valor, 0);
       const margemLucro = receitas > 0 ? ((receitas - despesas) / receitas) * 100 : 0;
       
       kpis.push({
@@ -542,12 +645,17 @@ export class RelatorioService {
   }
 
   // Métodos auxiliares para geração de detalhes
-  static generateResumoExecutivo(talhoes: any[], itensEstoque: any[], tarefas: any[], transacoes: any[]) {
-    const areaTotal = talhoes.reduce((sum, t) => sum + parseFloat(t.area || '0'), 0);
-    const producaoTotal = talhoes.reduce((sum, t) => sum + (parseFloat(t.produtividade_real || '0') * parseFloat(t.area || '0')), 0);
+  static generateResumoExecutivo(
+    talhoes: Talhao[], 
+    itensEstoque: ItemEstoque[], 
+    tarefas: Tarefa[], 
+    transacoes: TransacaoFinanceira[]
+  ) {
+    const areaTotal = talhoes.reduce((sum, t) => sum + (t.area || 0), 0);
+    const producaoTotal = talhoes.reduce((sum, t) => sum + ((t.produtividade_real || 0) * (t.area || 0)), 0);
     
-    const receitas = transacoes.filter(t => t.tipo === 'Receita').reduce((sum, t) => sum + parseFloat(t.valor), 0);
-    const despesas = transacoes.filter(t => t.tipo === 'Despesa').reduce((sum, t) => sum + parseFloat(t.valor), 0);
+    const receitas = transacoes.filter(t => t.tipo === 'Receita').reduce((sum, t) => sum + t.valor, 0);
+    const despesas = transacoes.filter(t => t.tipo === 'Despesa').reduce((sum, t) => sum + t.valor, 0);
     const margemLucro = receitas > 0 ? ((receitas - despesas) / receitas) * 100 : 0;
     
     return {
@@ -559,11 +667,14 @@ export class RelatorioService {
       margem_lucro: margemLucro.toFixed(2)
     };
   }
-
-  static generateDetalhesProducao(talhoes: any[], dataInicio: Date, dataFim: Date) {
-    const talhoesComProducao = talhoes.filter(t => t.produtividade_real > 0);
+  static generateDetalhesProducao(talhoes: Talhao[], dataInicio: Date, dataFim: Date) {
+    // Acknowledgment of unused parameters for future implementation
+    void dataInicio; // Will be used for time-based production filtering
+    void dataFim; // Will be used for time-based production filtering
+    
+    const talhoesComProducao = talhoes.filter(t => (t.produtividade_real || 0) > 0);
     const mediaProducao = talhoesComProducao.length > 0 
-      ? talhoesComProducao.reduce((sum, t) => sum + parseFloat(t.produtividade_real), 0) / talhoesComProducao.length 
+      ? talhoesComProducao.reduce((sum, t) => sum + (t.produtividade_real || 0), 0) / talhoesComProducao.length 
       : 0;
     
     // Simular produção mensal (seria mais preciso com dados reais de colheita)
@@ -580,15 +691,23 @@ export class RelatorioService {
     
     return {
       producao_mensal: producaoMensal,
-      talhoes_produtivos: talhoesComProducao.slice(0, 10),
+      talhoes_produtivos: talhoesComProducao.slice(0, 10).map(t => ({
+        id: t.id,
+        nome: t.nome,
+        cultura: t.cultura,
+        area: t.area,
+        producao: (t.produtividade_real || 0) * t.area,
+        produtividade: t.produtividade_real || 0,
+        status: t.status
+      })),
       media_produtividade: mediaProducao.toFixed(2)
     };
   }
 
-  static generateDetalhesEstoque(itensEstoque: any[]) {
+  static generateDetalhesEstoque(itensEstoque: ItemEstoque[]) {
     const valorTotal = itensEstoque.reduce((sum, item) => {
-      const quantidade = parseFloat(item.quantidade || '0');
-      const preco = parseFloat(item.preco_unitario || '0');
+      const quantidade = item.quantidade || 0;
+      const preco = item.preco_unitario || 0;
       return sum + (quantidade * preco);
     }, 0);
     
@@ -600,49 +719,59 @@ export class RelatorioService {
         categorias.set(cat, { categoria: cat, quantidade: 0, valor: 0, itens: 0 });
       }
       const catData = categorias.get(cat);
-      catData.quantidade += parseFloat(item.quantidade || '0');
-      catData.valor += parseFloat(item.quantidade || '0') * parseFloat(item.preco_unitario || '0');
+      catData.quantidade += item.quantidade || 0;
+      catData.valor += (item.quantidade || 0) * (item.preco_unitario || 0);
       catData.itens += 1;
     });
     
     // Alertas de estoque
     const alertas = itensEstoque.filter(item => 
-      parseFloat(item.quantidade || '0') <= parseFloat(item.estoque_minimo || '0')
+      (item.quantidade || 0) <= (item.estoque_minimo || 0)
     ).map(item => ({
+      id: item.id,
       nome: item.nome,
-      quantidade_atual: item.quantidade,
-      estoque_minimo: item.estoque_minimo,
-      categoria: item.categoria
+      quantidade: item.quantidade || 0,
+      estoque_minimo: item.estoque_minimo || 0,
+      categoria: item.categoria,
+      tipo_alerta: (item.quantidade || 0) === 0 ? 'estoque_zerado' : 'estoque_baixo'
     }));
-    
+
     return {
       valor_total_estoque: valorTotal.toFixed(2),
       itens_por_categoria: Array.from(categorias.values()),
       alertas_estoque: alertas
     };
   }
-
-  static generateDetalhesFinanceiro(transacoes: any[], dataInicio: Date, dataFim: Date) {
+  static generateDetalhesFinanceiro(transacoes: TransacaoFinanceira[], dataInicio: Date, dataFim: Date) {
+    // Acknowledgment of unused parameters for future implementation
+    void dataInicio; // Will be used for time-based financial filtering
+    void dataFim; // Will be used for time-based financial filtering
+    
     const receitas = transacoes.filter(t => t.tipo === 'Receita');
     const despesas = transacoes.filter(t => t.tipo === 'Despesa');
     
-    const receitasTotal = receitas.reduce((sum, t) => sum + parseFloat(t.valor), 0);
-    const despesasTotal = despesas.reduce((sum, t) => sum + parseFloat(t.valor), 0);
+    const receitasTotal = receitas.reduce((sum, t) => sum + t.valor, 0);
+    const despesasTotal = despesas.reduce((sum, t) => sum + t.valor, 0);
     
     // Distribuição de custos por categoria
     const distribuicaoCustos = new Map();
     despesas.forEach(despesa => {
       const cat = despesa.categoria || 'Outros';
-      distribuicaoCustos.set(cat, (distribuicaoCustos.get(cat) || 0) + parseFloat(despesa.valor));
+      distribuicaoCustos.set(cat, (distribuicaoCustos.get(cat) || 0) + despesa.valor);
     });
+    
+    const totalDespesas = despesasTotal || 1; // Evitar divisão por zero
     
     // Simular fluxo de caixa mensal
     const fluxoCaixaMensal = [];
     for (let i = 0; i < 12; i++) {
+      const receitas_mes = Math.random() * 10000;
+      const despesas_mes = Math.random() * 8000;
       fluxoCaixaMensal.push({
         mes: new Date(2024, i).toLocaleDateString('pt-BR', { month: 'short' }),
-        receitas: (Math.random() * 10000).toFixed(2),
-        despesas: (Math.random() * 8000).toFixed(2)
+        receitas: receitas_mes,
+        despesas: despesas_mes,
+        saldo: receitas_mes - despesas_mes
       });
     }
     
@@ -651,13 +780,14 @@ export class RelatorioService {
       despesas_totais: despesasTotal.toFixed(2),
       distribuicao_custos: Array.from(distribuicaoCustos.entries()).map(([categoria, valor]) => ({
         categoria,
-        valor: valor.toFixed(2)
+        valor: Number(valor),
+        percentual: (Number(valor) / totalDespesas) * 100
       })),
       fluxo_caixa_mensal: fluxoCaixaMensal
     };
   }
 
-  static generateDetalhesTarefas(tarefas: any[]) {
+  static generateDetalhesTarefas(tarefas: Tarefa[]) {
     const statusCount = new Map();
     tarefas.forEach(tarefa => {
       const status = tarefa.status || 'Indefinido';
@@ -667,12 +797,11 @@ export class RelatorioService {
     const tarefasConcluidas = tarefas.filter(t => t.status === 'Concluída').length;
     const taxaConclusao = tarefas.length > 0 ? (tarefasConcluidas / tarefas.length) * 100 : 0;
     
-    // Calcular eficiência operacional (tarefas concluídas no prazo)
+    // Calcular eficiência operacional (tarefas concluídas dentro do período)
     const tarefasNoPrazo = tarefas.filter(t => 
       t.status === 'Concluída' && 
-      t.data_conclusao && 
       t.data_fim && 
-      new Date(t.data_conclusao) <= new Date(t.data_fim)
+      new Date(t.updated_at) <= new Date(t.data_fim)
     ).length;
     
     const eficienciaOperacional = tarefasConcluidas > 0 ? (tarefasNoPrazo / tarefasConcluidas) * 100 : 0;
@@ -685,43 +814,55 @@ export class RelatorioService {
     };
   }
 
-  static async generateDetalhesClima(sistemasIrrigacao: any[], electric: any, dataInicio: Date, dataFim: Date) {
+  static async generateDetalhesClima(
+    sistemasIrrigacao: SistemaIrrigacao[], 
+    electric: Electric, 
+    dataInicio: Date, 
+    dataFim: Date
+  ) {
     try {
       // Buscar dados climáticos se disponíveis
-      const dadosClimaticos = await electric.db.dados_climaticos?.findMany({
+      const dadosClimaticos = await electric.db.dados_clima?.findMany({
         where: {
-          data_coleta: { gte: dataInicio, lte: dataFim }
+          data: { gte: dataInicio.toISOString(), lte: dataFim.toISOString() }
         }
       }) || [];
       
       let temperaturaMedia = 0;
       let precipitacaoTotal = 0;
       let umidadeMedia = 0;
-      
-      if (dadosClimaticos.length > 0) {
-        temperaturaMedia = dadosClimaticos.reduce((sum, d) => sum + parseFloat(d.temperatura || '0'), 0) / dadosClimaticos.length;
-        precipitacaoTotal = dadosClimaticos.reduce((sum, d) => sum + parseFloat(d.precipitacao || '0'), 0);
-        umidadeMedia = dadosClimaticos.reduce((sum, d) => sum + parseFloat(d.umidade || '0'), 0) / dadosClimaticos.length;
+        if (dadosClimaticos.length > 0) {
+        temperaturaMedia = dadosClimaticos.reduce((sum: number, d: Record<string, unknown>) => sum + (Number(d.temperatura) || 0), 0) / dadosClimaticos.length;
+        precipitacaoTotal = dadosClimaticos.reduce((sum: number, d: Record<string, unknown>) => sum + (Number(d.precipitacao) || 0), 0);
+        umidadeMedia = dadosClimaticos.reduce((sum: number, d: Record<string, unknown>) => sum + (Number(d.umidade) || 0), 0) / dadosClimaticos.length;
       }
       
       const sistemasAtivos = sistemasIrrigacao.filter(s => s.status === 'Ativo').length;
-      const consumoAgua = sistemasIrrigacao.reduce((sum, s) => sum + parseFloat(s.volume_usado || '0'), 0);
+      const consumoAgua = sistemasIrrigacao.reduce((sum, s) => sum + (s.volume_aplicado || 0), 0);
       const eficienciaIrrigacao = sistemasAtivos > 0 ? (consumoAgua / sistemasAtivos) : 0;
       
+      // Return DadosClimaticos format
+      const dadosClimaticosCompletos: DadosClimaticos = {
+        temperatura: temperaturaMedia,
+        precipitacao: precipitacaoTotal,
+        umidade: umidadeMedia,
+        data: new Date().toISOString()
+      };
+      
       return {
-        dados_climaticos: {
-          temperatura_media: temperaturaMedia.toFixed(1),
-          precipitacao_total: precipitacaoTotal.toFixed(1),
-          umidade_media: umidadeMedia.toFixed(1),
-          dias_com_dados: dadosClimaticos.length
-        },
+        dados_climaticos: dadosClimaticosCompletos,
         consumo_agua: consumoAgua.toFixed(2),
         eficiencia_irrigacao: eficienciaIrrigacao.toFixed(2)
       };
     } catch (error) {
       console.error('❌ Erro ao gerar detalhes de clima:', error);
       return {
-        dados_climaticos: { temperatura_media: "0", precipitacao_total: "0", umidade_media: "0", dias_com_dados: 0 },
+        dados_climaticos: { 
+          temperatura: 0, 
+          precipitacao: 0, 
+          umidade: 0, 
+          data: new Date().toISOString() 
+        },
         consumo_agua: "0",
         eficiencia_irrigacao: "0"
       };
@@ -847,7 +988,12 @@ export class RelatorioService {
 
       for (const op of pendingOps) {
         try {
-          const operationData = JSON.parse(op.data);
+          let operationData;
+          if (typeof op.data === 'string') {
+            operationData = JSON.parse(op.data);
+          } else {
+            operationData = op.data;
+          }
           
           switch (op.operation) {
             case 'CREATE':
@@ -859,11 +1005,9 @@ export class RelatorioService {
             case 'DELETE':
               await apiClient.delete(`/relatorios/${operationData.id}`);
               break;
-          }
-
-          // Marcar como sincronizado
+          }          // Marcar como sincronizado
           await electric.db.pending_operations.update({
-            where: { id: op.id },
+            where: { id: String(op.id) },
             data: { synced: true }
           });
 

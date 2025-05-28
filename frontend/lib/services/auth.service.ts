@@ -6,7 +6,7 @@ import {
   User,
   ConfiguracaoUsuario,
 } from '@/lib/types';
-import { initElectric, getElectric, setElectricData, getElectricData, generateId } from '@/lib/electric';
+import { initElectric, getElectric, setElectricData, getElectricData } from '@/lib/electric';
 
 export interface ProfileResponse {
   user: User;
@@ -60,19 +60,19 @@ export class AuthService {
         // Salvar no ElectricSQL se disponível
         if (electric) {
           try {
-            // Salvar usuário na tabela usuarios
-            await electric.db.usuarios.upsert({
+            // Salvar usuário na tabela user
+            await electric.db.user.upsert({
               where: { id: response.user.id },
               update: {
                 ...response.user,
                 synced: true,
-                updated_at: new Date()
+                updated_at: new Date().toISOString()
               },
               create: {
                 ...response.user,
                 synced: true,
-                created_at: new Date(),
-                updated_at: new Date()
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString()
               }
             });
 
@@ -95,7 +95,7 @@ export class AuthService {
       // Fallback offline para login (apenas se credenciais já foram validadas antes)
       if (electric) {
         try {
-          const offlineUser = await electric.db.usuarios.findFirst({
+          const offlineUser = await electric.db.user.findFirst({
             where: { email: credentials.email }
           });
           
@@ -122,7 +122,7 @@ export class AuthService {
               }
               
               return {
-                user: offlineUser as User,
+                user: offlineUser as unknown as User,
                 token: cachedToken,
                 refresh_token: cachedRefreshToken || '',
                 expires_in: 86400
@@ -164,12 +164,12 @@ export class AuthService {
         // Salvar no ElectricSQL se disponível
         if (electric) {
           try {
-            await electric.db.usuarios.create({
+            await electric.db.user.create({
               data: {
                 ...response.user,
                 synced: true,
-                created_at: new Date(),
-                updated_at: new Date()
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString()
               }
             });
 
@@ -223,9 +223,7 @@ export class AuthService {
           // Opcional: limpar cache de dados do usuário
           await electric.db.cache_data.deleteMany({
             where: {
-              key: {
-                startsWith: 'user_'
-              }
+              key: 'user_'
             }
           });
           
@@ -255,35 +253,35 @@ export class AuthService {
         if (electric) {
           try {
             // Atualizar dados do usuário
-            await electric.db.usuarios.upsert({
+            await electric.db.user.upsert({
               where: { id: response.user.id },
               update: {
                 ...response.user,
                 synced: true,
-                updated_at: new Date()
+                updated_at: new Date().toISOString()
               },
               create: {
                 ...response.user,
                 synced: true,
-                created_at: new Date(),
-                updated_at: new Date()
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString()
               }
             });
 
             // Salvar configurações se existirem
             if (response.configuracao) {
-              await electric.db.configuracoes_usuario.upsert({
-                where: { user_id: response.user.id },
+              await electric.db.configuracao_usuario.upsert({
+                where: { id: response.configuracao.id },
                 update: {
                   ...response.configuracao,
                   synced: true,
-                  updated_at: new Date()
+                  updated_at: new Date().toISOString()
                 },
                 create: {
                   ...response.configuracao,
                   synced: true,
-                  created_at: new Date(),
-                  updated_at: new Date()
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString()
                 }
               });
             }
@@ -307,14 +305,12 @@ export class AuthService {
       // Fallback para dados offline do ElectricSQL
       if (electric) {
         try {
-          const offlineUser = await electric.db.usuarios.findFirst({
-            where: { synced: true },
-            orderBy: { updated_at: 'desc' }
+          const offlineUser = await electric.db.user.findFirst({
+            where: { synced: true }
           });
 
-          const offlineConfig = await electric.db.configuracoes_usuario.findFirst({
-            where: { user_id: offlineUser?.id },
-            orderBy: { updated_at: 'desc' }
+          const offlineConfig = await electric.db.configuracao_usuario.findFirst({
+            where: { user_id: offlineUser?.id }
           });
 
           // Dados de cache
@@ -324,14 +320,45 @@ export class AuthService {
             console.log('🔌 Usando perfil offline do ElectricSQL');
             
             return {
-              user: offlineUser as User,
-              stats: cachedStats || {
+              user: offlineUser as unknown as User,
+              stats: (cachedStats as ProfileResponse['stats']) || {
                 total_talhoes: 0,
                 area_total_cultivada: "0",
                 tarefas_pendentes: 0,
                 alertas_ativos: 0,
               },
-              configuracao: (offlineConfig || {}) as ConfiguracaoUsuario,
+              configuracao: (offlineConfig as unknown as ConfiguracaoUsuario) || {
+                id: '',
+                user_id: '',
+                preferencias_notificacao: {
+                  email: {
+                    alertas_clima: true,
+                    relatorios: true,
+                    tarefas: true,
+                    estoque: true,
+                    sistema: true,
+                  },
+                  sms: {
+                    alertas_clima: false,
+                    relatorios: false,
+                    tarefas: true,
+                    estoque: false,
+                    sistema: false,
+                  },
+                  push: {
+                    alertas_clima: true,
+                    relatorios: false,
+                    tarefas: true,
+                    estoque: true,
+                    sistema: true,
+                  },
+                },
+                idioma_interface: 'pt-BR',
+                unidade_medida: 'metric' as const,
+                timezone_usuario: 'America/Sao_Paulo',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              },
             };
           }
         } catch (electricError) {
@@ -347,14 +374,45 @@ export class AuthService {
       if (cachedProfile) {
         console.log('🗂️ Usando perfil do cache');
         return {
-          user: cachedProfile,
-          stats: cachedStats || {
+          user: cachedProfile as User,
+          stats: (cachedStats as ProfileResponse['stats']) || {
             total_talhoes: 0,
             area_total_cultivada: "0",
             tarefas_pendentes: 0,
             alertas_ativos: 0,
           },
-          configuracao: cachedConfig || {} as ConfiguracaoUsuario,
+          configuracao: (cachedConfig as unknown as ConfiguracaoUsuario) || {
+            id: '',
+            user_id: '',
+            preferencias_notificacao: {
+              email: {
+                alertas_clima: true,
+                relatorios: true,
+                tarefas: true,
+                estoque: true,
+                sistema: true,
+              },
+              sms: {
+                alertas_clima: false,
+                relatorios: false,
+                tarefas: true,
+                estoque: false,
+                sistema: false,
+              },
+              push: {
+                alertas_clima: true,
+                relatorios: false,
+                tarefas: true,
+                estoque: true,
+                sistema: true,
+              },
+            },
+            idioma_interface: 'pt-BR',
+            unidade_medida: 'metric' as const,
+            timezone_usuario: 'America/Sao_Paulo',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
         };
       }
       
@@ -388,12 +446,12 @@ export class AuthService {
         // Atualizar no ElectricSQL
         if (electric) {
           try {
-            await electric.db.usuarios.update({
+            await electric.db.user.update({
               where: { id: response.user.id },
               data: {
                 ...response.user,
                 synced: true,
-                updated_at: new Date()
+                updated_at: new Date().toISOString()
               }
             });
 
@@ -409,35 +467,21 @@ export class AuthService {
         throw new Error('Modo offline');
       }
     } catch (error) {
-      // Operação offline - salvar para sincronização posterior
+      // Operação offline - salvar localmente
       if (electric) {
         try {
-          const currentUser = await electric.db.usuarios.findFirst({
-            orderBy: { updated_at: 'desc' }
-          });
+          const currentUser = await electric.db.user.findFirst({});
           
           if (currentUser) {
             const updatedUser = { ...currentUser, ...data };
             
             // Atualizar localmente
-            await electric.db.usuarios.update({
-              where: { id: currentUser.id },
+            await electric.db.user.update({
+              where: { id: currentUser.id as string },
               data: {
                 ...updatedUser,
                 synced: false,
-                updated_at: new Date()
-              }
-            });
-
-            // Salvar operação pendente
-            await electric.db.pending_operations.create({
-              data: {
-                id: generateId(),
-                table_name: 'usuarios',
-                operation: 'UPDATE',
-                data: JSON.stringify({ id: currentUser.id, ...data }),
-                synced: false,
-                created_at: new Date()
+                updated_at: new Date().toISOString()
               }
             });
 
@@ -527,18 +571,18 @@ export class AuthService {
       // Atualizar no ElectricSQL
       if (electric) {
         try {
-          await electric.db.usuarios.upsert({
+          await electric.db.user.upsert({
             where: { id: response.user.id },
             update: {
               ...response.user,
               synced: true,
-              updated_at: new Date()
+              updated_at: new Date().toISOString()
             },
             create: {
               ...response.user,
               synced: true,
-              created_at: new Date(),
-              updated_at: new Date()
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString()
             }
           });
 
@@ -601,57 +645,14 @@ export class AuthService {
     if (!electric) return null;
 
     try {
-      const user = await electric.db.usuarios.findFirst({
-        where: { synced: true },
-        orderBy: { updated_at: 'desc' }
+      const user = await electric.db.user.findFirst({
+        where: { synced: true }
       });
 
       return user as User | null;
     } catch (error) {
       console.error('❌ Erro ao buscar usuário do ElectricSQL:', error);
       return null;
-    }
-  }
-
-  // Sincronizar dados de autenticação
-  static async syncAuthData(): Promise<void> {
-    const electric = getElectric();
-    if (!electric || !navigator.onLine) return;
-
-    try {
-      // Buscar operações pendentes de usuário
-      const pendingUserOps = await electric.db.pending_operations.findMany({
-        where: {
-          table_name: 'usuarios',
-          synced: false
-        },
-        orderBy: { created_at: 'asc' }
-      });
-
-      for (const op of pendingUserOps) {
-        try {
-          const operationData = JSON.parse(op.data);
-          
-          switch (op.operation) {
-            case 'UPDATE':
-              await apiClient.put(`/auth/profile`, operationData);
-              break;
-            // Adicionar outros tipos de operação conforme necessário
-          }
-
-          // Marcar como sincronizado
-          await electric.db.pending_operations.update({
-            where: { id: op.id },
-            data: { synced: true }
-          });
-
-          console.log(`✅ Operação ${op.operation} sincronizada`);
-        } catch (syncError) {
-          console.error(`❌ Erro ao sincronizar operação ${op.id}:`, syncError);
-        }
-      }
-    } catch (error) {
-      console.error('❌ Erro na sincronização de dados de auth:', error);
     }
   }
 
@@ -678,6 +679,142 @@ export class AuthService {
     } catch (error) {
       console.error('❌ Erro ao verificar token:', error);
       return false;
+    }
+  }
+
+  // Update notification settings
+  static async updateNotificationSettings(data: { preferencias_notificacao: ConfiguracaoUsuario['preferencias_notificacao'] }): Promise<void> {
+    const electric = await initElectric().catch(() => null);
+    
+    try {
+      if (navigator.onLine) {
+        await apiClient.patch('/auth/notification-settings', data);
+      }
+      
+      // Salvar offline no ElectricSQL
+      if (electric) {
+        await setElectricData('user_config', data);
+      }
+    } catch (error) {
+      console.error('❌ Erro ao atualizar configurações de notificação:', error);
+      throw error;
+    }
+  }
+
+  // Update general settings
+  static async updateGeneralSettings(data: Record<string, string | number | boolean>): Promise<void> {
+    const electric = await initElectric().catch(() => null);
+    
+    try {
+      if (navigator.onLine) {
+        await apiClient.patch('/auth/general-settings', data);
+      }
+      
+      // Salvar offline no ElectricSQL
+      if (electric) {
+        await setElectricData('general_config', data);
+      }
+    } catch (error) {
+      console.error('❌ Erro ao atualizar configurações gerais:', error);
+      throw error;
+    }
+  }
+
+  // Reset all settings to default
+  static async resetSettings(): Promise<void> {
+    const electric = await initElectric().catch(() => null);
+    
+    try {
+      if (navigator.onLine) {
+        await apiClient.post('/auth/reset-settings', {});
+      }
+      
+      // Limpar dados offline
+      if (electric) {
+        await setElectricData('user_config', null);
+        await setElectricData('general_config', null);
+      }
+    } catch (error) {
+      console.error('❌ Erro ao resetar configurações:', error);
+      throw error;
+    }
+  }
+
+  // Upgrade user plan
+  static async upgradePlan(planName: string): Promise<{ checkout_url?: string }> {
+    try {
+      if (navigator.onLine) {
+        const response = await apiClient.post<{ checkout_url: string }>('/auth/upgrade-plan', { plan: planName });
+        return response;
+      }
+      
+      // Offline fallback
+      return { checkout_url: undefined };
+    } catch (error) {
+      console.error('❌ Erro ao processar upgrade do plano:', error);
+      throw error;
+    }
+  }
+
+  // Export user data
+  static async exportUserData(): Promise<Record<string, unknown>> {
+    const electric = await initElectric().catch(() => null);
+    
+    try {
+      if (navigator.onLine) {
+        const response = await apiClient.get<Record<string, unknown>>('/auth/export-data');
+        return response;
+      }
+      
+      // Offline fallback - get data from ElectricSQL
+      if (electric) {
+        const userData = await getElectricData('complete_user_data') as Record<string, unknown> | null;
+        return userData || {} as Record<string, unknown>;
+      }
+      
+      return {} as Record<string, unknown>;
+    } catch (error) {
+      console.error('❌ Erro ao exportar dados do usuário:', error);
+      throw error;
+    }
+  }
+
+  // Delete user account
+  static async deleteAccount(): Promise<void> {
+    try {
+      if (navigator.onLine) {
+        await apiClient.delete('/auth/delete-account');
+      }
+      
+      // Clear all local data
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('agronexus_user');
+        localStorage.removeItem('agronexus_token');
+      }
+      
+      // Clear ElectricSQL data
+      const electric = await initElectric().catch(() => null);
+      if (electric) {
+        // Clear all user data from Electric
+        await setElectricData('complete_user_data', null);
+        await setElectricData('user_config', null);
+        await setElectricData('general_config', null);
+      }
+    } catch (error) {
+      console.error('❌ Erro ao excluir conta:', error);
+      throw error;
+    }
+  }
+
+  // Revoke all user sessions
+  static async revokeAllSessions(): Promise<void> {
+    try {
+      if (navigator.onLine) {
+        await apiClient.post('/auth/revoke-all-sessions', {});
+      }
+    } catch (error) {
+      console.error('❌ Erro ao revogar sessões:', error);
+      throw error;
     }
   }
 }
