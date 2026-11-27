@@ -1,19 +1,42 @@
 # AgroNexus
 
-Aplicação web para organizar a rotina de uma fazenda. O painel reúne talhões, agenda de atividades, estoque, clima e irrigação. O cadastro cria uma conta gratuita e grava os dados iniciais da fazenda no PostgreSQL.
+Painel web para acompanhar talhões, planejar atividades e consultar insumos da fazenda em uma única sessão.
 
-| Camada | Implementação |
+![Painel do AgroNexus em uma fazenda de demonstração, capturado no aplicativo real.](docs/preview.webp)
+
+<sub>Painel do AgroNexus em uma fazenda de demonstração, capturado no aplicativo real.</sub>
+
+[Ver o estudo de caso](https://www.danielneri.pro/pt/work/agronexus) · [Código do frontend](frontend/) · [Código da API](backend/)
+
+## O que dá para explorar
+
+| Fluxo | O que a interface mostra |
 | --- | --- |
-| Interface | Next.js App Router, React, TypeScript e Tailwind CSS |
-| Formulários | React Hook Form e Zod no cadastro. A API também valida os dados. |
-| Estado | TanStack Query para dados remotos e Zustand para estado de sessão e interface |
-| API | Go, Gin, GORM e PostgreSQL |
+| Cadastro | Cria a conta e registra o nome e a área inicial da fazenda. |
+| Lavoura | Organiza áreas e cultivos por talhão. |
+| Agenda e estoque | Separa o planejamento de atividades da consulta de insumos. |
+| Clima e irrigação | Reúne informações de acompanhamento da propriedade. |
+
+## Percurso para revisão
+
+1. Abra o cadastro, envie um campo inválido e confira o erro junto ao campo.
+2. Cadastre uma fazenda fictícia, entre no painel e alterne entre Lavoura, Agenda e Estoque.
+3. Atualize a página para conferir a sessão. Ao sair, o navegador volta para o login e a API invalida o token de renovação.
+
+## Como o projeto se organiza
+
+| Camada | Pontos de entrada |
+| --- | --- |
+| Interface | [Next.js App Router e React](frontend/app/) com TypeScript, Tailwind CSS e TanStack Query. |
+| Cadastro | [Formulário](frontend/app/cadastro/page.tsx) e [schema Zod](frontend/lib/registration.ts) integrados com React Hook Form. |
+| Sessão | [Cliente HTTP](frontend/lib/api-client.ts), [rotas de autenticação](backend/handlers/auth.go) e [middleware](backend/middleware/middleware.go). |
+| API e dados | [Go, Gin e GORM](backend/go.mod) com PostgreSQL. |
 
 ## Executar localmente
 
-Use Node.js 22 ou mais recente com npm e Docker Compose. Crie credenciais locais no terminal antes de iniciar qualquer serviço.
+Use Node.js 22 ou mais recente, npm e Docker Compose. Os comandos abaixo geram segredos apenas para o ambiente local.
 
-```sh
+~~~sh
 export DB_PASSWORD="$(openssl rand -hex 24)"
 export JWT_SECRET="$(openssl rand -hex 32)"
 docker compose -f backend/docker-compose.yml up --build -d
@@ -22,23 +45,15 @@ curl --fail http://localhost:8080/api/v1/health
 cd frontend
 npm ci
 npm run dev
-```
+~~~
 
-Abra [localhost:3000](http://localhost:3000), cadastre uma conta de teste e siga para o painel. Use o endereço `localhost` no frontend para corresponder à origem configurada no CORS. Se as portas estiverem ocupadas, configure `DB_LOCAL_PORT` e `API_LOCAL_PORT` antes de subir o Compose e use `NEXT_PUBLIC_API_URL` para apontar o frontend para a API, incluindo o sufixo `/api/v1`.
-
-Para rodar a API sem Docker, use Go 1.24.3 ou mais recente e um PostgreSQL local. Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` e `JWT_SECRET`. Execute `go run .` na pasta `backend`.
-
-## Onde revisar
-
-- [Cadastro](frontend/app/cadastro/page.tsx) e [schema](frontend/lib/registration.ts). O formulário valida antes do envio e apresenta erros associados aos campos. A conta só é aberta após a resposta da API.
-- [Layout do painel](frontend/components/dashboard/shell.tsx) e [cliente da API](frontend/lib/api-client.ts). A navegação funciona em telas estreitas. Respostas 401 concorrentes compartilham a renovação de sessão no navegador.
-- [Autenticação da API](backend/handlers/auth.go) e [proteção de rotas](backend/middleware/middleware.go). O backend verifica cada acesso, renova o token em transação e invalida o token de renovação no logout.
+Abra [localhost:3000](http://localhost:3000). Para trocar as portas, configure `API_LOCAL_PORT` e `DB_LOCAL_PORT` no Compose e aponte `NEXT_PUBLIC_API_URL` para o novo endereço, com o sufixo `/api/v1`. Use a mesma origem do frontend na configuração de CORS. A [documentação da API](backend/README.md) cobre a execução sem Docker.
 
 ## Verificações
 
-```sh
-(cd frontend && npm ci && npm run lint && npm run typecheck && npm run build)
+~~~sh
+(cd frontend && npm run lint && npm run typecheck && npm run build)
 (cd backend && go test ./... && go vet ./...)
-```
+~~~
 
-No ambiente local, confira a jornada de cadastro, entrada, atualização da página e saída. O servidor usa tokens de portador. A sessão desta versão fica no navegador. O PWA contém cache local experimental. O marketplace, o faturamento e a sincronização distribuída não fazem parte da demonstração verificada.
+A jornada de cadastro, atualização de sessão e saída foi testada em Chromium com viewport de 390 px e um PostgreSQL descartável. O modo offline é experimental. Marketplace, faturamento e sincronização distribuída ficam fora do percurso demonstrado.
