@@ -118,9 +118,9 @@ export default function Relatorios() {
     
     // Calcular KPIs baseado nos stats disponíveis
     if (tarefaStats && talhaoStats && estoqueStats) {
-      const produtividadeMedia = parseFloat(String(talhaoStats.produtividade_media) || "3.2");
-      const custoMedio = parseFloat(String(talhaoStats.custo_medio_hectare) || "2850");
-      const receitaTotal = parseFloat(String(talhaoStats.receita_esperada_total) || "180000");
+      const produtividadeMedia = talhaoStats.produtividade_media;
+      const custoMedio = talhaoStats.custo_medio_hectare;
+      const receitaTotal = talhaoStats.receita_esperada_total;
       const custoTotal = parseFloat(String(tarefaStats.custo_total_real) || "120000");
 
       const lucratividade = receitaTotal > 0 ? ((receitaTotal - custoTotal) / receitaTotal) * 100 : 22.8;
@@ -176,7 +176,7 @@ export default function Relatorios() {
   // Métricas do dashboard
   const dashboardMetrics: DashboardMetrics = {
     totalTalhoes: talhaoStats?.total_talhoes || 0,
-    areaTotal: parseFloat(talhaoStats?.area_total || "0"),
+    areaTotal: talhaoStats?.area_total ?? 0,
     tarefasPendentes: tarefaStats?.pendentes || 0,
     alertasAtivos: (tarefaStats?.vencidas || 0) + (estoqueStats?.itens_estoque_baixo || 0),
     ultimaAtualizacao: new Date().toISOString()

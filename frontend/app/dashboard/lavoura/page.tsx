@@ -1,12 +1,30 @@
 "use client";
 
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTalhoes, useCreateTalhao, useDeleteTalhao, useTalhaoStats } from "@/lib/hooks";
-import { Talhao } from "@/lib/types";
+import { type Talhao } from "@/lib/types";
+import { getErrorMessage } from "@/lib/utils";
+
+const decimalFormat = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 2,
+});
+const calendarFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" });
+
+function formatDate(value: string | undefined) {
+  if (!value) return "Não informado";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Data inválida" : calendarFormat.format(date);
+}
+
+function formatMetric(value: number | undefined, unit: string) {
+  return value === undefined ? "—" : `${decimalFormat.format(value)} ${unit}`;
+}
+
 
 export default function LavouraPage() {
   const [showAddForm, setShowAddForm] = useState(false);
@@ -14,11 +32,20 @@ export default function LavouraPage() {
   const [selectedTalhao, setSelectedTalhao] = useState<Talhao | null>(null);
   
   const { data: talhoesData, isLoading, error } = useTalhoes();
-  const { data: stats } = useTalhaoStats();
+  const { data: stats, isError: statsUnavailable } = useTalhaoStats();
   const createTalhaoMutation = useCreateTalhao();
   const deleteTalhaoMutation = useDeleteTalhao();
 
-  const talhoes = talhoesData?.data || [];
+  const talhoes = talhoesData?.data ?? [];
+  const completeList = talhoesData?.pagination.total === talhoes.length;
+  const totalArea = stats?.area_total ?? (completeList
+    ? talhoes.reduce((sum, talhao) => sum + talhao.area, 0)
+    : undefined);
+  const areaByCrop = stats ? Object.entries(stats.cultura_distribuicao)
+    .map(([name, data]) => [name, data.area] as const) : [];
+  const expectedProduction = talhoes.reduce((sum, talhao) => sum + talhao.area * (talhao.produtividade_esperada ?? 0), 0);
+  const actualProduction = talhoes.reduce((sum, talhao) => sum + talhao.area * (talhao.produtividade_real ?? 0), 0);
+  const efficiency = expectedProduction > 0 ? 100 * actualProduction / expectedProduction : undefined;
 
   const [newTalhaoForm, setNewTalhaoForm] = useState({
     nome: "",
@@ -35,14 +62,16 @@ export default function LavouraPage() {
     "Feijão", "Trigo", "Arroz", "Tomate", "Alface"
   ];
 
-  const handleCreateTalhao = async () => {
+  const handleCreateTalhao = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (createTalhaoMutation.isPending) return;
     try {
       await createTalhaoMutation.mutateAsync({
-        nome: newTalhaoForm.nome,
+        nome: newTalhaoForm.nome.trim(),
         cultura: newTalhaoForm.cultura,
         variedade: newTalhaoForm.variedade,
-        area: parseFloat(newTalhaoForm.area),
-        data_plantio: newTalhaoForm.data_plantio,
+        area: Number(newTalhaoForm.area),
+        data_plantio: newTalhaoForm.data_plantio ? `${newTalhaoForm.data_plantio}T00:00:00Z` : undefined,
         coordenadas: newTalhaoForm.coordenadas,
         observacoes: newTalhaoForm.observacoes,
         status: "Preparação"
@@ -57,8 +86,8 @@ export default function LavouraPage() {
         coordenadas: "",
         observacoes: ""
       });
-    } catch (error) {
-      console.error('Erro ao criar talhão:', error);
+    } catch {
+      // A mutação expõe o erro sem descartar os campos digitados.
     }
   };
 
@@ -102,19 +131,6 @@ export default function LavouraPage() {
     return icons[cultura] || "🌱";
   };
 
-  const formatDate = (dateString: string | undefined) => {
-    if (!dateString) return "Não informado";
-    try {
-      return new Date(dateString).toLocaleDateString('pt-BR');
-    } catch {
-      return "Data inválida";
-    }
-  };
-
-  const formatArea = (area: number | undefined) => {
-    return area ? area.toFixed(1) : "0.0";
-  };
-
   if (isLoading) {
     return (
       <div className="space-y-6">
@@ -153,7 +169,7 @@ export default function LavouraPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Gestão de Lavoura</h1>
           <p className="text-gray-600">
@@ -170,9 +186,10 @@ export default function LavouraPage() {
 
       {/* Tabs */}
       <div className="border-b border-gray-200">
-        <nav className="-mb-px flex space-x-8">
+        <nav aria-label="Visões da lavoura" className="-mb-px flex flex-wrap gap-x-6">
           <button
             onClick={() => setActiveTab("overview")}
+            aria-pressed={activeTab === "overview"}
             className={`py-2 px-1 border-b-2 font-medium text-sm ${
               activeTab === "overview"
                 ? "border-green-500 text-green-600"
@@ -183,6 +200,7 @@ export default function LavouraPage() {
           </button>
           <button
             onClick={() => setActiveTab("talhoes")}
+            aria-pressed={activeTab === "talhoes"}
             className={`py-2 px-1 border-b-2 font-medium text-sm ${
               activeTab === "talhoes"
                 ? "border-green-500 text-green-600"
@@ -193,6 +211,7 @@ export default function LavouraPage() {
           </button>
           <button
             onClick={() => setActiveTab("producao")}
+            aria-pressed={activeTab === "producao"}
             className={`py-2 px-1 border-b-2 font-medium text-sm ${
               activeTab === "producao"
                 ? "border-green-500 text-green-600"
@@ -218,7 +237,7 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Total Talhões</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.total_talhoes || talhoes.length}
+                      {stats?.total_talhoes ?? talhoesData?.pagination.total ?? 0}
                     </p>
                   </div>
                 </div>
@@ -234,9 +253,7 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Área Total</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.area_total || 
-                        talhoes.reduce((sum, t) => sum + (t.area || 0), 0).toFixed(1)
-                      } ha
+                      {formatMetric(totalArea, "ha")}
                     </p>
                   </div>
                 </div>
@@ -252,9 +269,7 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Em Cultivo</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.em_desenvolvimento || 
-                        talhoes.filter(t => ['Desenvolvimento', 'Floração', 'Frutificação'].includes(t.status || '')).length
-                      }
+                      {stats?.em_desenvolvimento ?? "—"}
                     </p>
                   </div>
                 </div>
@@ -270,13 +285,19 @@ export default function LavouraPage() {
                   <div className="ml-4">
                     <p className="text-sm font-medium text-gray-600">Produtividade</p>
                     <p className="text-2xl font-bold text-gray-900">
-                      {stats?.produtividade_media || "3.2"} t/ha
+                      {formatMetric(stats?.produtividade_media, "t/ha")}
                     </p>
                   </div>
                 </div>
               </CardContent>
             </Card>
           </div>
+
+          {statsUnavailable && (
+            <p role="status" className="text-sm text-gray-600">
+              Alguns indicadores estão indisponíveis. A lista de talhões continua acessível.
+            </p>
+          )}
 
           {/* Culturas Distribution */}
           <Card>
@@ -285,23 +306,17 @@ export default function LavouraPage() {
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                {Object.entries(
-                  talhoes.reduce((acc, talhao) => {
-                    const cultura = talhao.cultura || 'Não definida';
-                    acc[cultura] = (acc[cultura] || 0) + (talhao.area || 0);
-                    return acc;
-                  }, {} as Record<string, number>)
-                ).map(([cultura, area]) => (
+                {areaByCrop.map(([cultura, area]) => (
                   <div key={cultura} className="text-center p-4 bg-gray-50 rounded-lg">
                     <div className="text-3xl mb-2">{getCulturaIcon(cultura)}</div>
                     <div className="font-medium text-gray-900">{cultura}</div>
-                    <div className="text-sm text-gray-600">{area.toFixed(1)} ha</div>
+                    <div className="text-sm text-gray-600">{formatMetric(area, "ha")}</div>
                   </div>
                 ))}
-                {talhoes.length === 0 && (
-                  <div className="col-span-4 text-center py-8 text-gray-500">
-                    Nenhum talhão cadastrado
-                  </div>
+                {areaByCrop.length === 0 && (
+                  <p className="col-span-full py-8 text-center text-gray-600">
+                    {talhoes.length ? "Distribuição por cultura indisponível." : "Nenhum talhão cadastrado."}
+                  </p>
                 )}
               </div>
             </CardContent>
@@ -371,7 +386,7 @@ export default function LavouraPage() {
                           {talhao.cultura || "Não definida"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {formatArea(talhao.area)} ha
+                          {formatMetric(talhao.area, "ha")}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <Badge className={getStatusColor(talhao.status || "")}>
@@ -421,26 +436,26 @@ export default function LavouraPage() {
           <Card>
             <CardHeader>
               <CardTitle>Análise de Produção</CardTitle>
+              {!completeList && <p className="text-sm text-gray-600">Indicadores dos talhões exibidos nesta página.</p>}
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
                 <div className="bg-green-50 p-4 rounded-lg">
                   <h4 className="font-medium text-green-800">Produção Estimada</h4>
                   <p className="text-2xl font-bold text-green-900">
-                    {talhoes.reduce((sum, t) => sum + ((t.produtividade_esperada || 3.2) * (t.area || 0)), 0).toFixed(1)} t
+                    {formatMetric(expectedProduction, "t")}
                   </p>
                 </div>
                 <div className="bg-blue-50 p-4 rounded-lg">
                   <h4 className="font-medium text-blue-800">Produção Real</h4>
                   <p className="text-2xl font-bold text-blue-900">
-                    {talhoes.reduce((sum, t) => sum + ((t.produtividade_real || 0) * (t.area || 0)), 0).toFixed(1)} t
+                    {formatMetric(actualProduction, "t")}
                   </p>
                 </div>
                 <div className="bg-yellow-50 p-4 rounded-lg">
                   <h4 className="font-medium text-yellow-800">Eficiência</h4>
                   <p className="text-2xl font-bold text-yellow-900">
-                    {((talhoes.reduce((sum, t) => sum + ((t.produtividade_real || 0) * (t.area || 0)), 0) / 
-                       Math.max(talhoes.reduce((sum, t) => sum + ((t.produtividade_esperada || 3.2) * (t.area || 0)), 0), 1)) * 100).toFixed(1)}%
+                    {efficiency === undefined ? "—" : `${decimalFormat.format(efficiency)}%`}
                   </p>
                 </div>
               </div>
@@ -453,7 +468,7 @@ export default function LavouraPage() {
                       <div>
                         <h4 className="font-medium text-gray-900">{talhao.nome}</h4>
                         <p className="text-sm text-gray-500">
-                          {talhao.cultura} - {formatArea(talhao.area)} ha
+                          {talhao.cultura} - {formatMetric(talhao.area, "ha")}
                         </p>
                         <p className="text-sm text-gray-500">
                           Status: {talhao.status || "Indefinido"}
@@ -464,21 +479,21 @@ export default function LavouraPage() {
                           <div>
                             <p className="text-sm text-gray-500">Produtividade Esperada</p>
                             <p className="font-medium text-green-600">
-                              {(talhao.produtividade_esperada || 3.2).toFixed(1)} t/ha
+                              {formatMetric(talhao.produtividade_esperada, "t/ha")}
                             </p>
                           </div>
-                          {talhao.produtividade_real && (
+                          {talhao.produtividade_real !== undefined && (
                             <div>
                               <p className="text-sm text-gray-500">Produtividade Real</p>
                               <p className="font-medium text-blue-600">
-                                {talhao.produtividade_real.toFixed(1)} t/ha
+                                {formatMetric(talhao.produtividade_real, "t/ha")}
                               </p>
                             </div>
                           )}
                           <div>
                             <p className="text-sm text-gray-500">Produção Total Estimada</p>
                             <p className="font-medium text-gray-900">
-                              {((talhao.produtividade_esperada || 3.2) * (talhao.area || 0)).toFixed(1)} t
+                              {formatMetric(talhao.area * (talhao.produtividade_esperada ?? 0), "t")}
                             </p>
                           </div>
                         </div>
@@ -507,23 +522,31 @@ export default function LavouraPage() {
       {/* Add Talhão Modal */}
       {showAddForm && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg max-w-md w-full p-6">
-            <h3 className="text-lg font-medium text-gray-900 mb-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="new-plot-title" className="max-h-[90dvh] w-full max-w-md overflow-auto rounded-lg bg-white p-6">
+            <h3 id="new-plot-title" className="mb-4 text-lg font-medium text-gray-900">
               Adicionar Novo Talhão
             </h3>
-            <div className="space-y-4">
+            <form onSubmit={handleCreateTalhao} className="space-y-4">
               <Input
+                aria-label="Nome do talhão"
                 placeholder="Nome do talhão"
+                minLength={2}
+                maxLength={100}
+                required
                 value={newTalhaoForm.nome}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, nome: e.target.value })}
               />
               <Input
                 type="number"
+                aria-label="Área (hectares)"
                 placeholder="Área (hectares)"
+                min="0.01"
+                step="0.01"
+                required
                 value={newTalhaoForm.area}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, area: e.target.value })}
               />
-              <select
+              <select aria-label="Cultura" required
                 value={newTalhaoForm.cultura}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, cultura: e.target.value })}
                 className="w-full p-2 border border-gray-300 rounded-md"
@@ -534,43 +557,52 @@ export default function LavouraPage() {
                 ))}
               </select>
               <Input
+                aria-label="Variedade"
                 placeholder="Variedade"
                 value={newTalhaoForm.variedade}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, variedade: e.target.value })}
               />
               <Input
                 type="date"
-                placeholder="Data do plantio"
+                aria-label="Data do plantio"
                 value={newTalhaoForm.data_plantio}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, data_plantio: e.target.value })}
               />
               <Input
+                aria-label="Coordenadas (lat, lng)"
                 placeholder="Coordenadas (lat, lng)"
                 value={newTalhaoForm.coordenadas}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, coordenadas: e.target.value })}
               />
               <Input
+                aria-label="Observações"
                 placeholder="Observações"
                 value={newTalhaoForm.observacoes}
                 onChange={(e) => setNewTalhaoForm({ ...newTalhaoForm, observacoes: e.target.value })}
               />
-            </div>
-            <div className="flex space-x-3 mt-6">
-              <Button
-                onClick={handleCreateTalhao}
-                disabled={createTalhaoMutation.isPending || !newTalhaoForm.nome || !newTalhaoForm.area || !newTalhaoForm.cultura}
-                className="flex-1 bg-green-600 hover:bg-green-700"
-              >
-                {createTalhaoMutation.isPending ? "Criando..." : "Criar Talhão"}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setShowAddForm(false)}
-                className="flex-1"
-              >
-                Cancelar
-              </Button>
-            </div>
+              {createTalhaoMutation.isError && (
+                <p role="alert" className="text-sm text-red-700">
+                  {getErrorMessage(createTalhaoMutation.error, "Não foi possível salvar o talhão.")}
+                </p>
+              )}
+              <div className="flex gap-3">
+                <Button
+                  type="submit"
+                  disabled={createTalhaoMutation.isPending}
+                  className="flex-1 bg-green-600 hover:bg-green-700"
+                >
+                  {createTalhaoMutation.isPending ? "Criando..." : "Criar Talhão"}
+                </Button>
+                <Button
+                  variant="outline"
+                  type="button"
+                  onClick={() => { createTalhaoMutation.reset(); setShowAddForm(false); }}
+                  className="flex-1"
+                >
+                  Cancelar
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -601,7 +633,7 @@ export default function LavouraPage() {
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-600">Área</p>
-                <p className="text-sm text-gray-900">{formatArea(selectedTalhao.area)} ha</p>
+                <p className="text-sm text-gray-900">{formatMetric(selectedTalhao.area, "ha")}</p>
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-600">Status</p>
@@ -618,7 +650,7 @@ export default function LavouraPage() {
               <div>
                 <p className="text-sm font-medium text-gray-600">Produtividade Esperada</p>
                 <p className="text-sm text-gray-900">
-                  {selectedTalhao.produtividade_esperada?.toFixed(1) || "Não definida"} t/ha
+                  {formatMetric(selectedTalhao.produtividade_esperada, "t/ha")}
                 </p>
               </div>
               <div>

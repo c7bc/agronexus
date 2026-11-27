@@ -1,5 +1,6 @@
 import { apiClient } from '../api-client';
 import { Talhao, PaginatedResponse } from '../types';
+import { decodeTalhao, decodeTalhaoPage, type TalhaoPayload } from '../talhao-data';
 import { getElectric, setElectricData, getElectricData, generateId } from '../electric';
 
 export interface CreateTalhaoRequest {
@@ -33,9 +34,8 @@ export interface TalhaoFilters {
 
 export interface TalhaoStats {
   total_talhoes: number;
-  area_total: string;
-  culturas_ativas: number;
-  proximas_colheitas: number;
+  area_total: number;
+  area_media: number;
   em_desenvolvimento: number;
   pronto_colheita: number;
   produtividade_media: number;
@@ -49,6 +49,7 @@ export class TalhaoService {
   // Listar talhões com filtros e paginação - Offline First
   static async list(filters: TalhaoFilters = {}): Promise<PaginatedResponse<Talhao>> {
     const electric = getElectric();
+    const owner = apiClient.readSession()?.id;
     
     try {
       // Tentar operação online primeiro
@@ -62,7 +63,7 @@ export class TalhaoService {
         if (filters.search) params.append('search', filters.search);
 
         const url = `/talhoes${params.toString() ? `?${params.toString()}` : ''}`;
-        const response = await apiClient.get<PaginatedResponse<Talhao>>(url);
+        const response = decodeTalhaoPage(await apiClient.get<PaginatedResponse<TalhaoPayload>>(url));
         
         // Salvar no ElectricSQL se disponível
         if (electric && response.data && Array.isArray(response.data)) {
@@ -97,13 +98,13 @@ export class TalhaoService {
         throw new Error('Modo offline - usando dados locais');
       }
     } catch (error) {
-      console.warn('⚠️ Falha na busca online, tentando ElectricSQL:', error);
+      if (navigator.onLine || !owner) throw error;
       
       // Fallback para ElectricSQL
       if (electric) {
         try {
           // Construir query baseada nos filtros
-          let whereClause: Record<string, unknown> = { synced: true };
+          let whereClause: Record<string, unknown> = { synced: true, user_id: owner };
           
           if (filters.cultura) {
             whereClause.cultura = filters.cultura;
@@ -144,7 +145,7 @@ export class TalhaoService {
             const totalPages = Math.ceil(total / limit);
             
             return {
-              data: offlineData as unknown as Talhao[],
+              data: (offlineData as unknown as TalhaoPayload[]).map(decodeTalhao),
               pagination: {
                 page: filters.page || 1,
                 limit: limit,
@@ -159,10 +160,9 @@ export class TalhaoService {
       }
       
       // Fallback final para cache
-      const cachedData = await getElectricData<PaginatedResponse<Talhao>>(`talhoes_list_${JSON.stringify(filters)}`);
-      if (cachedData) {
-        console.log('🗂️ Usando dados do cache');
-        return cachedData;
+      const cachedData = await getElectricData<PaginatedResponse<TalhaoPayload>>(`talhoes_list_${JSON.stringify(filters)}`);
+      if (cachedData?.data.length && cachedData.data.every((plot) => plot.user_id === owner)) {
+        return decodeTalhaoPage(cachedData);
       }
       
       throw error;
@@ -172,11 +172,12 @@ export class TalhaoService {
   // Obter talhão por ID - Offline First
   static async getById(id: string): Promise<Talhao> {
     const electric = getElectric();
+    const owner = apiClient.readSession()?.id;
     
     try {
       // Tentar busca online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.get<Talhao>(`/talhoes/${id}`);
+        const response = decodeTalhao(await apiClient.get<TalhaoPayload>(`/talhoes/${id}`));
         
         // Salvar no ElectricSQL
         if (electric && response) {
@@ -209,18 +210,18 @@ export class TalhaoService {
         throw new Error('Modo offline - usando dados locais');
       }
     } catch (error) {
-      console.warn('⚠️ Falha na busca online, tentando ElectricSQL:', error);
+      if (navigator.onLine || !owner) throw error;
       
       // Fallback para ElectricSQL
       if (electric) {
         try {
           const offlineData = await electric.db.talhoes.findFirst({
-            where: { id: id }
+            where: { id, user_id: owner }
           });
           
           if (offlineData) {
             console.log('🔌 Usando talhão offline do ElectricSQL');
-            return offlineData as unknown as Talhao;
+            return decodeTalhao(offlineData as unknown as TalhaoPayload);
           }
         } catch (electricError) {
           console.error('❌ Erro ao buscar talhão offline:', electricError);
@@ -228,10 +229,9 @@ export class TalhaoService {
       }
       
       // Fallback para cache
-      const cachedData = await getElectricData<Talhao>(`talhao_${id}`);
-      if (cachedData) {
-        console.log('🗂️ Usando talhão do cache');
-        return cachedData;
+      const cachedData = await getElectricData<TalhaoPayload>(`talhao_${id}`);
+      if (cachedData?.user_id === owner) {
+        return decodeTalhao(cachedData);
       }
       
       throw error;
@@ -245,7 +245,7 @@ export class TalhaoService {
     try {
       // Tentar criação online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.post<Talhao>('/talhoes', data);
+        const response = decodeTalhao(await apiClient.post<TalhaoPayload>('/talhoes', data));
         
         // Salvar no ElectricSQL
         if (electric && response) {
@@ -270,7 +270,7 @@ export class TalhaoService {
         throw new Error('Modo offline - criando localmente');
       }
     } catch (error) {
-      console.warn('⚠️ Falha na criação online, criando offline:', error);
+      if (navigator.onLine) throw error;
       
       // Operação offline
       if (electric) {
@@ -328,7 +328,7 @@ export class TalhaoService {
     try {
       // Tentar atualização online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.put<Talhao>(`/talhoes/${id}`, data);
+        const response = decodeTalhao(await apiClient.put<TalhaoPayload>(`/talhoes/${id}`, data));
         
         // Atualizar no ElectricSQL
         if (electric && response) {
@@ -481,74 +481,18 @@ export class TalhaoService {
     }
   }
 
-  // Obter estatísticas dos talhões - Offline First
+  // Guarda o último agregado completo da conta para quando a conexão cair.
   static async getStats(): Promise<TalhaoStats> {
-    const electric = getElectric();
-    
-    try {
-      // Tentar busca online primeiro
-      if (navigator.onLine) {
-        const response = await apiClient.get<TalhaoStats>('/talhoes/stats');
-        
-        // Cache estatísticas
-        if (response) {
-          await setElectricData('talhoes_stats', response);
-          console.log('✅ Estatísticas de talhões cached');
-        }
-        
-        return response;
-      } else {
-        throw new Error('Modo offline - calculando estatísticas locais');
-      }
-    } catch (error) {
-      console.warn('⚠️ Falha ao buscar stats online, calculando offline:', error);
-      
-      // Calcular estatísticas offline
-      if (electric) {
-        try {
-          const talhoes = await electric.db.talhoes.findMany({
-            where: { 
-              synced: true,
-              deleted: { not: true }
-            }
-          });
-          
-          if (talhoes.length > 0) {
-            const stats = this.calculateStatsFromData(talhoes);
-            
-            // Cache stats calculadas
-            await setElectricData('talhoes_stats_offline', stats);
-            
-            console.log('🔌 Estatísticas calculadas offline');
-            return stats;
-          }
-        } catch (electricError) {
-          console.error('❌ Erro ao calcular stats offline:', electricError);
-        }
-      }
-      
-      // Fallback para cache
-      const cachedStats = await getElectricData<TalhaoStats>('talhoes_stats');
-      if (cachedStats) {
-        console.log('🗂️ Usando estatísticas do cache');
-        return cachedStats;
-      }
-      
-      // Retornar stats vazias se não há dados
-      return {
-        total_talhoes: 0,
-        area_total: "0",
-        culturas_ativas: 0,
-        proximas_colheitas: 0,
-        em_desenvolvimento: 0,
-        pronto_colheita: 0,
-        produtividade_media: 0,
-        custo_medio_hectare: 0,
-        receita_esperada_total: 0,
-        status_distribuicao: {},
-        cultura_distribuicao: {}
-      };
+    const owner = apiClient.readSession()?.id;
+    const cacheKey = owner ? `talhoes_stats_${owner}` : null;
+    if (navigator.onLine) {
+      const stats = await apiClient.get<TalhaoStats>('/talhoes/stats');
+      if (cacheKey) await setElectricData(cacheKey, stats);
+      return stats;
     }
+    const cached = cacheKey ? await getElectricData<TalhaoStats>(cacheKey) : null;
+    if (cached) return cached;
+    throw new Error('Indicadores da lavoura indisponíveis sem conexão.');
   }
 
   // Atualizar status do talhão - Offline First
@@ -558,7 +502,7 @@ export class TalhaoService {
     try {
       // Tentar atualização online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.patch<Talhao>(`/talhoes/${id}/status`, { status });
+        const response = decodeTalhao(await apiClient.patch<TalhaoPayload>(`/talhoes/${id}/status`, { status }));
         
         // Atualizar no ElectricSQL
         if (electric && response) {
@@ -657,7 +601,7 @@ export class TalhaoService {
     try {
       // Tentar registro online primeiro
       if (navigator.onLine) {
-        const response = await apiClient.post<Talhao>(`/talhoes/${id}/colheita`, data);
+        const response = decodeTalhao(await apiClient.post<TalhaoPayload>(`/talhoes/${id}/colheita`, data));
         
         // Atualizar no ElectricSQL
         if (electric && response) {
@@ -861,69 +805,6 @@ export class TalhaoService {
       console.log('🔌 Estimativas calculadas offline');
       return estimativas;
     }
-  }
-
-  // Método privado para calcular estatísticas a partir dos dados
-  private static calculateStatsFromData(talhoes: Record<string, unknown>[]): TalhaoStats {
-    const totalTalhoes = talhoes.length;
-    
-    const areaTotal = talhoes.reduce((sum, t) => sum + (parseFloat(String(t.area || 0))), 0);
-    
-    const culturas = new Set(talhoes.map(t => String(t.cultura || '')).filter(Boolean));
-    
-    const emDesenvolvimento = talhoes.filter(t => 
-      ['Desenvolvimento', 'Floração', 'Frutificação'].includes(String(t.status || ''))
-    ).length;
-    
-    const prontoColheita = talhoes.filter(t => String(t.status || '') === 'Maturação').length;
-    
-    const talhoesComProd = talhoes.filter(t => Number(t.produtividade_real || 0) > 0);
-    const produtividadeMedia = talhoesComProd.length > 0 
-      ? talhoesComProd.reduce((sum, t) => sum + parseFloat(String(t.produtividade_real || 0)), 0) / talhoesComProd.length
-      : 0;
-    
-    const talhoesComCusto = talhoes.filter(t => Number(t.custo_hectare || 0) > 0);
-    const custoMedioHectare = talhoesComCusto.length > 0
-      ? talhoesComCusto.reduce((sum, t) => sum + parseFloat(String(t.custo_hectare || 0)), 0) / talhoesComCusto.length
-      : 0;
-    
-    const receitaEsperadaTotal = talhoes.reduce((sum, t) => sum + parseFloat(String(t.receita_esperada || 0)), 0);
-    
-    // Distribuição por status
-    const statusDistribuicao: Record<string, number> = {};
-    talhoes.forEach(t => {
-      const status = String(t.status || '');
-      if (status) {
-        statusDistribuicao[status] = (statusDistribuicao[status] || 0) + 1;
-      }
-    });
-    
-    // Distribuição por cultura
-    const culturaDistribuicao: Record<string, { count: number; area: number }> = {};
-    talhoes.forEach(t => {
-      const cultura = String(t.cultura || '');
-      if (cultura) {
-        if (!culturaDistribuicao[cultura]) {
-          culturaDistribuicao[cultura] = { count: 0, area: 0 };
-        }
-        culturaDistribuicao[cultura].count += 1;
-        culturaDistribuicao[cultura].area += parseFloat(String(t.area || 0));
-      }
-    });
-    
-    return {
-      total_talhoes: totalTalhoes,
-      area_total: areaTotal.toString(),
-      culturas_ativas: culturas.size,
-      proximas_colheitas: prontoColheita,
-      em_desenvolvimento: emDesenvolvimento,
-      pronto_colheita: prontoColheita,
-      produtividade_media: produtividadeMedia,
-      custo_medio_hectare: custoMedioHectare,
-      receita_esperada_total: receitaEsperadaTotal,
-      status_distribuicao: statusDistribuicao,
-      cultura_distribuicao: culturaDistribuicao
-    };
   }
 
   // Método utilitário para sincronizar dados pendentes

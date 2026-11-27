@@ -49,10 +49,14 @@ npm run dev
 
 Abra [localhost:3000](http://localhost:3000). Para trocar as portas, configure `API_LOCAL_PORT` e `DB_LOCAL_PORT` no Compose e aponte `NEXT_PUBLIC_API_URL` para o novo endereço, com o sufixo `/api/v1`. Use a mesma origem do frontend na configuração de CORS. A [documentação da API](backend/README.md) cobre a execução sem Docker.
 
+## Lavoura
+
+O [serviço de talhões](frontend/lib/services/talhao.service.ts) converte os decimais da API na entrada do frontend. O [agregado de lavoura](backend/handlers/talhao.go) calcula a área total e a distribuição por cultura no PostgreSQL, para que a paginação da lista não altere os indicadores.
+
 ## Verificações
 
 ~~~sh
-(cd frontend && npm run lint && npm run typecheck && npm run build)
+(cd frontend && npm run lint && npm run typecheck && npm test && npm run build)
 (cd backend && go test ./... && go vet ./...)
 ~~~
 

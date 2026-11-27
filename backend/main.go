@@ -118,6 +118,7 @@ func main() {
 		{
 			talhoes.GET("", handlers.GetTalhoes)
 			talhoes.POST("", handlers.CreateTalhao)
+			talhoes.GET("/stats", handlers.GetTalhaoStats)
 			talhoes.GET("/:id", handlers.GetTalhao)
 			talhoes.PUT("/:id", handlers.UpdateTalhao)
 			talhoes.DELETE("/:id", handlers.DeleteTalhao)

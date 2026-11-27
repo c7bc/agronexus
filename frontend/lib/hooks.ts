@@ -334,69 +334,34 @@ export const useChangePassword = () => {
   });
 };
 
-// Hooks de Talhões
-export const useTalhoes = (filters: TalhaoFilters = {}) => {
-  return useOfflineFirst(
-    ['talhoes', JSON.stringify(filters)],
-    () => TalhaoService.list(filters),
-    'talhoes',
-    `talhoes_${JSON.stringify(filters)}`
-  );
-};
+// Os serviços de talhão normalizam as respostas online e o cache legado.
+export const useTalhoes = (filters: TalhaoFilters = {}) => useQuery({
+  queryKey: ['talhoes', filters],
+  queryFn: () => TalhaoService.list(filters),
+  networkMode: 'offlineFirst',
+  staleTime: 2 * 60 * 1000,
+});
 
-export const useTalhao = (id: string) => {
-  return useQuery({
-    queryKey: ['talhao', id],
-    queryFn: async (): Promise<Talhao> => {
-      const electric = getElectric();
-      
-      try {
-        if (navigator.onLine) {
-          const result = await TalhaoService.getById(id);
-          
-          if (electric && result && electric.db.talhoes) {
-            const table = electric.db.talhoes as unknown as ElectricTable;
-            if (table.upsert) {
-              await table.upsert({
-                where: { id: result.id },
-                update: { ...result, synced: true, updated_at: new Date() },
-                create: { ...result, synced: true, created_at: new Date(), updated_at: new Date() }
-              });
-            }
-          }
-          
-          return result;
-        } else {
-          throw new Error('Offline mode');
-        }
-      } catch (error) {
-        if (electric && electric.db.talhoes) {
-          const table = electric.db.talhoes as unknown as ElectricTable;
-          if (table.findFirst) {
-            const offlineData = await table.findFirst({
-              where: { id }
-            });
-            
-            if (offlineData) {
-              return offlineData as unknown as Talhao;
-            }
-          }
-        }
-        
-        throw error;
-      }
-    },
-    enabled: !!id,
-    staleTime: 2 * 60 * 1000,
-  });
-};
+export const useTalhao = (id: string) => useQuery({
+  queryKey: ['talhao', id],
+  queryFn: () => TalhaoService.getById(id),
+  enabled: Boolean(id),
+  networkMode: 'offlineFirst',
+  staleTime: 2 * 60 * 1000,
+});
 
 export const useCreateTalhao = () => {
-  return useOfflineFirstMutation<Talhao, CreateTalhaoRequest>(
-    (data) => TalhaoService.create(data),
-    'talhoes',
-    [['talhoes'], ['talhao-stats']]
-  );
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateTalhaoRequest) => TalhaoService.create(data),
+    networkMode: 'offlineFirst',
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['talhoes'] }),
+        queryClient.invalidateQueries({ queryKey: ['talhao-stats'] }),
+      ]);
+    },
+  });
 };
 
 export const useUpdateTalhao = () => {
@@ -469,14 +434,12 @@ export const useDeleteTalhao = () => {
   });
 };
 
-export const useTalhaoStats = () => {
-  return useOfflineFirst(
-    ['talhao-stats'],
-    () => TalhaoService.getStats(),
-    undefined, // No specific table for stats, handled by service
-    'talhao-stats'
-  );
-};
+export const useTalhaoStats = () => useQuery({
+  queryKey: ['talhao-stats'],
+  queryFn: () => TalhaoService.getStats(),
+  networkMode: 'offlineFirst',
+  staleTime: 2 * 60 * 1000,
+});
 
 // Hooks de Estoque
 export const useEstoque = (filters: EstoqueFilters = {}) => {

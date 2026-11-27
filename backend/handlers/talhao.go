@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 type TalhaoRequest struct {
@@ -29,6 +30,13 @@ type TalhaoRequest struct {
 	Observacoes      string    `json:"observacoes" binding:"omitempty,max=1000"`
 	TipoSolo         string    `json:"tipo_solo" binding:"omitempty,max=50"`
 	PHSolo           float64   `json:"ph_solo" binding:"omitempty,min=0,max=14"`
+}
+
+func optionalTalhaoDate(date time.Time) *time.Time {
+	if date.IsZero() {
+		return nil
+	}
+	return &date
 }
 
 type TalhaoUpdateRequest struct {
@@ -214,9 +222,9 @@ func CreateTalhao(c *gin.Context) {
 		Cultura:          req.Cultura,
 		Variedade:        req.Variedade,
 		Area:             decimal.NewFromFloat(req.Area),
-		DataPlantio:      &req.DataPlantio,
-		DataColheita:     &req.DataColheita,
-		DataColheitaPrev: &req.DataColheitaPrev,
+		DataPlantio:      optionalTalhaoDate(req.DataPlantio),
+		DataColheita:     optionalTalhaoDate(req.DataColheita),
+		DataColheitaPrev: optionalTalhaoDate(req.DataColheitaPrev),
 		Status:           req.Status,
 		ProdutividadeEsp: decimal.NewFromFloat(req.ProdutividadeEsp),
 		CustoHectare:     decimal.NewFromFloat(req.CustoHectare),
@@ -410,106 +418,77 @@ func DeleteTalhao(c *gin.Context) {
 	})
 }
 
-// GetTalhaoStats returns detailed statistics for farm plots
-func GetTalhaoStats(c *gin.Context) {
-	userID := c.GetString("user_id")
+type talhaoTotals struct {
+	TotalTalhoes       int64   `json:"total_talhoes"`
+	AreaTotal          float64 `json:"area_total"`
+	AreaMedia          float64 `json:"area_media"`
+	EmDesenvolvimento  int64   `json:"em_desenvolvimento"`
+	ProntoColheita     int64   `json:"pronto_colheita"`
+	ProdutividadeMedia float64 `json:"produtividade_media"`
+	CustoMedioHectare  float64 `json:"custo_medio_hectare"`
+	ReceitaEsperada    float64 `json:"receita_esperada_total"`
+}
 
-	type TalhaoStats struct {
-		TotalTalhoes        int64                  `json:"total_talhoes"`
-		AreaTotal           float64                `json:"area_total"`
-		AreaMedia           float64                `json:"area_media"`
-		EmDesenvolvimento   int64                  `json:"em_desenvolvimento"`
-		ProntoColheita      int64                  `json:"pronto_colheita"`
-		ProdutividadeMedia  float64                `json:"produtividade_media"`
-		CustoMedioHectare   float64                `json:"custo_medio_hectare"`
-		ReceitaEsperada     float64                `json:"receita_esperada_total"`
-		StatusDistribuicao  map[string]int64       `json:"status_distribuicao"`
-		CulturaDistribuicao map[string]interface{} `json:"cultura_distribuicao"`
+type talhaoCropStats struct {
+	Count int64   `json:"count"`
+	Area  float64 `json:"area"`
+}
+
+// GetTalhaoStats summarizes all of the user's plots, independently of pagination.
+func GetTalhaoStats(c *gin.Context) {
+	db := database.GetDB().WithContext(c.Request.Context())
+	plots := func() *gorm.DB {
+		return db.Model(&models.Talhao{}).Where("user_id = ?", c.GetString("user_id"))
 	}
 
-	var stats TalhaoStats
-
-	// Total de talhões
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ?", userID).Count(&stats.TotalTalhoes)
-
-	if stats.TotalTalhoes == 0 {
-		c.JSON(http.StatusOK, stats)
+	var totals talhaoTotals
+	if err := plots().Select(`
+		COUNT(*) AS total_talhoes,
+		COALESCE(SUM(area), 0) AS area_total,
+		COALESCE(AVG(area), 0) AS area_media,
+		COUNT(*) FILTER (WHERE status IN ('Desenvolvimento', 'Floração', 'Frutificação')) AS em_desenvolvimento,
+		COUNT(*) FILTER (WHERE status = 'Maturação') AS pronto_colheita,
+		COALESCE(AVG(produtividade_real) FILTER (WHERE produtividade_real > 0), 0) AS produtividade_media,
+		COALESCE(AVG(custo_hectare) FILTER (WHERE custo_hectare > 0), 0) AS custo_medio_hectare,
+		COALESCE(SUM(receita_esperada), 0) AS receita_esperada
+	`).Scan(&totals).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Não foi possível calcular os indicadores da lavoura"})
 		return
 	}
 
-	// Área total e média
-	var areaTotal decimal.Decimal
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ?", userID).
-		Select("COALESCE(SUM(area), 0)").Scan(&areaTotal)
-	stats.AreaTotal, _ = areaTotal.Float64()
-	stats.AreaMedia = stats.AreaTotal / float64(stats.TotalTalhoes)
-
-	// Contadores por status
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ? AND status IN (?)",
-		userID, []string{"Desenvolvimento", "Floração", "Frutificação"}).Count(&stats.EmDesenvolvimento)
-
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ? AND status = ?",
-		userID, "Maturação").Count(&stats.ProntoColheita)
-
-	// Produtividade média
-	var produtividadeMedia decimal.Decimal
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ? AND produtividade_real > 0", userID).
-		Select("COALESCE(AVG(produtividade_real), 0)").Scan(&produtividadeMedia)
-	stats.ProdutividadeMedia, _ = produtividadeMedia.Float64()
-
-	// Custo médio por hectare
-	var custoMedio decimal.Decimal
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ? AND custo_hectare > 0", userID).
-		Select("COALESCE(AVG(custo_hectare), 0)").Scan(&custoMedio)
-	stats.CustoMedioHectare, _ = custoMedio.Float64()
-
-	// Receita esperada total
-	var receitaTotal decimal.Decimal
-	database.GetDB().Model(&models.Talhao{}).Where("user_id = ?", userID).
-		Select("COALESCE(SUM(receita_esperada), 0)").Scan(&receitaTotal)
-	stats.ReceitaEsperada, _ = receitaTotal.Float64()
-
-	// Distribuição por status
-	rows, _ := database.GetDB().Raw(`
-        SELECT status, COUNT(*) as count 
-        FROM talhoes 
-        WHERE user_id = ? AND deleted_at IS NULL 
-        GROUP BY status
-    `, userID).Rows()
-	defer rows.Close()
-
-	stats.StatusDistribuicao = make(map[string]int64)
-	for rows.Next() {
-		var status string
-		var count int64
-		rows.Scan(&status, &count)
-		stats.StatusDistribuicao[status] = count
+	var statusGroups []struct {
+		Status string
+		Count  int64
+	}
+	if err := plots().Select("status, COUNT(*) AS count").Group("status").Scan(&statusGroups).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Não foi possível calcular a distribuição por status"})
+		return
+	}
+	statusDistribution := make(map[string]int64, len(statusGroups))
+	for _, group := range statusGroups {
+		statusDistribution[group.Status] = group.Count
 	}
 
-	// Distribuição por cultura
-	culturaRows, _ := database.GetDB().Raw(`
-        SELECT cultura, COUNT(*) as count, COALESCE(SUM(area), 0) as area_total 
-        FROM talhoes 
-        WHERE user_id = ? AND deleted_at IS NULL 
-        GROUP BY cultura
-    `, userID).Rows()
-	defer culturaRows.Close()
-
-	stats.CulturaDistribuicao = make(map[string]interface{})
-	for culturaRows.Next() {
-		var cultura string
-		var count int64
-		var areaDecimal decimal.Decimal
-		culturaRows.Scan(&cultura, &count, &areaDecimal)
-		area, _ := areaDecimal.Float64()
-
-		stats.CulturaDistribuicao[cultura] = gin.H{
-			"count": count,
-			"area":  area,
-		}
+	var cropGroups []struct {
+		Cultura string
+		Count   int64
+		Area    float64
+	}
+	if err := plots().Select("cultura, COUNT(*) AS count, COALESCE(SUM(area), 0) AS area").
+		Group("cultura").Scan(&cropGroups).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Não foi possível calcular a distribuição por cultura"})
+		return
+	}
+	cropDistribution := make(map[string]talhaoCropStats, len(cropGroups))
+	for _, group := range cropGroups {
+		cropDistribution[group.Cultura] = talhaoCropStats{Count: group.Count, Area: group.Area}
 	}
 
-	c.JSON(http.StatusOK, stats)
+	c.JSON(http.StatusOK, struct {
+		talhaoTotals
+		StatusDistribution map[string]int64           `json:"status_distribuicao"`
+		CropDistribution   map[string]talhaoCropStats `json:"cultura_distribuicao"`
+	}{totals, statusDistribution, cropDistribution})
 }
 
 // GetTalhoesEstatisticas retorna estatísticas detalhadas dos talhões
