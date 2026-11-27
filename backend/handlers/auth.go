@@ -257,29 +257,28 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	// Commit transaction
-	if err := tx.Commit().Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao finalizar registro"})
-		return
-	}
-
-	// Generate tokens
 	token, err := utils.GenerateJWT(user.ID.String(), user.Email, user.Plan)
 	if err != nil {
+		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de acesso"})
 		return
 	}
 
 	refreshToken, err := utils.GenerateRefreshToken(user.ID.String())
 	if err != nil {
+		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao gerar token de atualização"})
 		return
 	}
 
-	// Save refresh token
-	err = saveRefreshToken(user.ID, refreshToken)
-	if err != nil {
+	if err := tx.Create(refreshTokenRecord(user.ID, refreshToken)).Error; err != nil {
+		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao salvar token de atualização"})
+		return
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao finalizar registro"})
 		return
 	}
 
@@ -492,7 +491,7 @@ func RefreshToken(c *gin.Context) {
 
 	// Get user
 	var user models.User
-	if err := database.GetDB().Where("id = ?", userIDUUID).First(&user).Error; err != nil {
+	if err := database.GetDB().Where("id = ? AND is_active = true", userIDUUID).First(&user).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Usuário associado ao token não encontrado"})
 		return
 	}
@@ -512,6 +511,10 @@ func RefreshToken(c *gin.Context) {
 
 	// Replace old refresh token with new one in DB
 	if err := replaceRefreshToken(req.RefreshToken, newRefreshToken, user.ID); err != nil {
+		if err == gorm.ErrRecordNotFound {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Refresh token não encontrado ou revogado"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar refresh token no banco de dados"})
 		return
 	}
@@ -536,7 +539,7 @@ func Logout(c *gin.Context) {
 	}
 
 	if req.RefreshToken != "" {
-		if err := deleteRefreshToken(req.RefreshToken); err != nil {
+		if err := deleteRefreshToken(req.RefreshToken, c.GetString("user_id")); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao invalidar token de atualização"})
 			return
 		}
@@ -595,18 +598,12 @@ func isValidPhoneNumber(phone string) bool {
 	return match && (len(cleanedPhone) == 10 || len(cleanedPhone) == 11)
 }
 
-// saveRefreshToken saves refresh token to database
-func saveRefreshToken(userID uuid.UUID, token string) error {
-	// Invalidate (delete) existing refresh tokens for this user to enforce single session or manage multiple
-	// For simplicity, let's allow multiple refresh tokens but with expiry.
-	// A more robust solution might limit active refresh tokens per user.
+func refreshTokenRecord(userID uuid.UUID, token string) *models.RefreshToken {
+	return &models.RefreshToken{UserID: userID, Token: token, ExpiresAt: time.Now().Add(7 * 24 * time.Hour)}
+}
 
-	refreshTokenEntry := models.RefreshToken{
-		UserID:    userID,
-		Token:     token,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days expiry
-	}
-	return database.GetDB().Create(&refreshTokenEntry).Error
+func saveRefreshToken(userID uuid.UUID, token string) error {
+	return database.GetDB().Create(refreshTokenRecord(userID, token)).Error
 }
 
 // refreshTokenExists checks if refresh token exists and is valid
@@ -618,31 +615,22 @@ func refreshTokenExists(token string) bool {
 
 // replaceRefreshToken replaces old refresh token with new one
 func replaceRefreshToken(oldToken, newToken string, userID uuid.UUID) error {
-	tx := database.GetDB().Begin()
-
-	// Delete old token
-	if err := tx.Where("token = ?", oldToken).Delete(&models.RefreshToken{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	// Insert new token
-	newRefreshTokenEntry := models.RefreshToken{
-		UserID:    userID,
-		Token:     newToken,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
-	}
-	if err := tx.Create(&newRefreshTokenEntry).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	return tx.Commit().Error
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("token = ? AND user_id = ? AND expires_at > ?", oldToken, userID, time.Now()).
+			Delete(&models.RefreshToken{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Create(refreshTokenRecord(userID, newToken)).Error
+	})
 }
 
 // deleteRefreshToken deletes a refresh token
-func deleteRefreshToken(token string) error {
-	return database.GetDB().Where("token = ?", token).Delete(&models.RefreshToken{}).Error
+func deleteRefreshToken(token, userID string) error {
+	return database.GetDB().Where("token = ? AND user_id = ?", token, userID).Delete(&models.RefreshToken{}).Error
 }
 
 // invalidateAllRefreshTokens invalidates all refresh tokens for a user

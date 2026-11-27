@@ -34,163 +34,18 @@ export interface ChangePasswordRequest {
 }
 
 export class AuthService {
-  // Login do usuário com ElectricSQL real
   static async login(credentials: LoginRequest): Promise<AuthResponse> {
-    const electric = await initElectric().catch(() => null);
-    
-    try {
-      // Tentar login online
-      if (navigator.onLine) {
-        const response = await apiClient.post<AuthResponse>('/auth/login', credentials);
-        
-        // Armazenar token no cliente
-        apiClient.setToken(response.token);
-        
-        // Salvar dados completos no localStorage para compatibilidade
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('agronexus_user', JSON.stringify({
-            ...response.user,
-            token: response.token,
-            refresh_token: response.refresh_token,
-            expires_in: response.expires_in,
-            loggedIn: true,
-          }));
-        }
-        
-        // Salvar no ElectricSQL se disponível
-        if (electric) {
-          try {
-            // Salvar usuário na tabela user
-            await electric.db.user.upsert({
-              where: { id: response.user.id },
-              update: {
-                ...response.user,
-                synced: true,
-                updated_at: new Date().toISOString()
-              },
-              create: {
-                ...response.user,
-                synced: true,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString()
-              }
-            });
-
-            // Salvar token em cache
-            await setElectricData('auth_token', response.token);
-            await setElectricData('auth_refresh_token', response.refresh_token);
-            await setElectricData('user_profile', response.user);
-            
-            console.log('✅ Dados de login salvos no ElectricSQL');
-          } catch (electricError) {
-            console.warn('⚠️ Erro ao salvar login no ElectricSQL:', electricError);
-          }
-        }
-        
-        return response;
-      } else {
-        throw new Error('Sem conexão para login');
-      }
-    } catch (error) {
-      // Fallback offline para login (apenas se credenciais já foram validadas antes)
-      if (electric) {
-        try {
-          const offlineUser = await electric.db.user.findFirst({
-            where: { email: credentials.email }
-          });
-          
-          if (offlineUser) {
-            // Verificar se há token cached
-            const cachedToken = await getElectricData<string>('auth_token');
-            const cachedRefreshToken = await getElectricData<string>('auth_refresh_token');
-            
-            if (cachedToken) {
-              console.log('🔌 Login offline usando dados do ElectricSQL');
-              
-              // Configurar token no cliente
-              apiClient.setToken(cachedToken);
-              
-              // Salvar no localStorage para compatibilidade
-              if (typeof window !== 'undefined') {
-                localStorage.setItem('agronexus_user', JSON.stringify({
-                  ...offlineUser,
-                  token: cachedToken,
-                  refresh_token: cachedRefreshToken || '',
-                  expires_in: 86400,
-                  loggedIn: true,
-                }));
-              }
-              
-              return {
-                user: offlineUser as unknown as User,
-                token: cachedToken,
-                refresh_token: cachedRefreshToken || '',
-                expires_in: 86400
-              };
-            }
-          }
-        } catch (electricError) {
-          console.error('❌ Erro no login offline:', electricError);
-        }
-      }
-      
-      throw error;
-    }
+    if (!navigator.onLine) throw new Error('Conecte-se à internet para entrar.');
+    const session = await apiClient.post<AuthResponse>('/auth/login', credentials);
+    apiClient.saveSession(session);
+    return session;
   }
 
-  // Registro de novo usuário com ElectricSQL
   static async register(userData: RegisterRequest): Promise<AuthResponse> {
-    const electric = await initElectric().catch(() => null);
-    
-    try {
-      // Tentar registro online
-      if (navigator.onLine) {
-        const response = await apiClient.post<AuthResponse>('/auth/register', userData);
-        
-        // Armazenar token no cliente
-        apiClient.setToken(response.token);
-        
-        // Salvar dados completos no localStorage
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('agronexus_user', JSON.stringify({
-            ...response.user,
-            token: response.token,
-            refresh_token: response.refresh_token,
-            expires_in: response.expires_in,
-            loggedIn: true,
-          }));
-        }
-        
-        // Salvar no ElectricSQL se disponível
-        if (electric) {
-          try {
-            await electric.db.user.create({
-              data: {
-                ...response.user,
-                synced: true,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString()
-              }
-            });
-
-            await setElectricData('auth_token', response.token);
-            await setElectricData('auth_refresh_token', response.refresh_token);
-            await setElectricData('user_profile', response.user);
-            
-            console.log('✅ Dados de registro salvos no ElectricSQL');
-          } catch (electricError) {
-            console.warn('⚠️ Erro ao salvar registro no ElectricSQL:', electricError);
-          }
-        }
-        
-        return response;
-      } else {
-        throw new Error('Registro requer conexão com internet');
-      }
-    } catch (error) {
-      // Registro offline não é permitido (requer validação no servidor)
-      throw error;
-    }
+    if (!navigator.onLine) throw new Error('Conecte-se à internet para criar sua conta.');
+    const session = await apiClient.post<AuthResponse>('/auth/register', userData);
+    apiClient.saveSession(session);
+    return session;
   }
 
   // Logout com limpeza completa
@@ -200,7 +55,8 @@ export class AuthService {
     try {
       // Tentar logout no servidor se online
       if (navigator.onLine) {
-        await apiClient.post('/auth/logout');
+        const token = apiClient.readSession()?.refresh_token;
+        if (token) await apiClient.post('/auth/logout', { refresh_token: token });
       }
     } catch (error) {
       console.warn('⚠️ Erro ao fazer logout no servidor:', error);
@@ -512,131 +368,16 @@ export class AuthService {
     return apiClient.post<{ message: string }>('/auth/change-password', data);
   }
 
-  // Refresh token com ElectricSQL
-  static async refreshToken(): Promise<AuthResponse> {
-    const electric = getElectric();
-    
-    // Tentar refresh token do localStorage primeiro
-    let refreshToken: string | null = null;
-    
-    if (typeof window !== 'undefined') {
-      const storedData = localStorage.getItem('agronexus_user');
-      if (storedData) {
-        try {
-          const userData = JSON.parse(storedData);
-          refreshToken = userData.refresh_token;
-        } catch (error) {
-          console.error('Erro ao ler refresh token do localStorage:', error);
-        }
-      }
-    }
-    
-    // Fallback para ElectricSQL
-    if (!refreshToken && electric) {
-      refreshToken = await getElectricData('auth_refresh_token');
-    }
-    
-    if (!refreshToken) {
-      throw new Error('Nenhum refresh token encontrado');
-    }
-
-    try {
-      const response = await apiClient.post<AuthResponse>('/auth/refresh', {
-        refresh_token: refreshToken,
-      });
-
-      // Atualizar token no cliente
-      apiClient.setToken(response.token);
-      
-      // Atualizar dados no localStorage
-      if (typeof window !== 'undefined') {
-        const existingData = localStorage.getItem('agronexus_user');
-        if (existingData) {
-          try {
-            const userData = JSON.parse(existingData);
-            const updatedData = {
-              ...userData,
-              ...response.user,
-              token: response.token,
-              refresh_token: response.refresh_token,
-              expires_in: response.expires_in,
-            };
-            localStorage.setItem('agronexus_user', JSON.stringify(updatedData));
-          } catch (error) {
-            console.error('Erro ao atualizar localStorage:', error);
-          }
-        }
-      }
-      
-      // Atualizar no ElectricSQL
-      if (electric) {
-        try {
-          await electric.db.user.upsert({
-            where: { id: response.user.id },
-            update: {
-              ...response.user,
-              synced: true,
-              updated_at: new Date().toISOString()
-            },
-            create: {
-              ...response.user,
-              synced: true,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString()
-            }
-          });
-
-          await setElectricData('auth_token', response.token);
-          await setElectricData('auth_refresh_token', response.refresh_token);
-          await setElectricData('user_profile', response.user);
-          
-          console.log('✅ Token renovado e salvo no ElectricSQL');
-        } catch (electricError) {
-          console.warn('⚠️ Erro ao salvar token renovado no ElectricSQL:', electricError);
-        }
-      }
-
-      return response;
-    } catch (error) {
-      // Se refresh falhar, limpar dados e forçar novo login
-      this.logout();
-      throw error;
-    }
+  static refreshToken(): Promise<AuthResponse> {
+    return apiClient.refreshSession();
   }
 
-  // Verificar se usuário está autenticado
   static isAuthenticated(): boolean {
-    if (typeof window === 'undefined') return false;
-    
-    const storedData = localStorage.getItem('agronexus_user');
-    if (!storedData) return false;
-
-    try {
-      const userData = JSON.parse(storedData);
-      return userData.loggedIn && userData.token;
-    } catch {
-      localStorage.removeItem('agronexus_user');
-      return false;
-    }
+    return Boolean(apiClient.readSession());
   }
 
-  // Obter dados do usuário do localStorage (compatibilidade)
   static getCurrentUser(): User | null {
-    if (typeof window === 'undefined') return null;
-    
-    const storedData = localStorage.getItem('agronexus_user');
-    if (!storedData) return null;
-
-    try {
-      const userData = JSON.parse(storedData);
-      if (userData.loggedIn) {
-        return userData as User;
-      }
-    } catch {
-      localStorage.removeItem('agronexus_user');
-    }
-    
-    return null;
+    return apiClient.readSession();
   }
 
   // Obter usuário atual do ElectricSQL

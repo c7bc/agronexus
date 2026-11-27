@@ -16,6 +16,7 @@ type JWTClaims struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
 	Plan   string `json:"plan"`
+	Type   string `json:"type,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -37,6 +38,7 @@ func GenerateJWT(userID, email, plan string) (string, error) {
 		UserID: userID,
 		Email:  email,
 		Plan:   plan,
+		Type:   "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)), // 24 hours
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -57,6 +59,11 @@ func GenerateRefreshToken(userID string) (string, error) {
 		return "", errors.New("JWT_SECRET environment variable not set")
 	}
 
+	tokenID, err := GenerateSecureRandomString(16)
+	if err != nil {
+		return "", err
+	}
+
 	claims := RefreshTokenClaims{
 		UserID: userID,
 		Type:   "refresh",
@@ -66,6 +73,7 @@ func GenerateRefreshToken(userID string) (string, error) {
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			Issuer:    "agronexus",
 			Subject:   userID,
+			ID:        tokenID,
 		},
 	}
 
@@ -97,8 +105,10 @@ func ValidateJWT(tokenString string) (*JWTClaims, error) {
 	}
 
 	// Validate issuer
-	if claims.Issuer != "agronexus" {
-		return nil, errors.New("invalid token issuer")
+	if claims.Issuer != "agronexus" || claims.ExpiresAt == nil ||
+		claims.UserID == "" || claims.Subject != claims.UserID || claims.Email == "" ||
+		(claims.Type != "" && claims.Type != "access") {
+		return nil, errors.New("invalid access token claims")
 	}
 
 	return claims, nil
@@ -172,8 +182,8 @@ func ValidatePasswordStrength(password string) error {
 		return errors.New("password must be at least 8 characters long")
 	}
 
-	if len(password) > 128 {
-		return errors.New("password must be less than 128 characters long")
+	if len(password) > 72 {
+		return errors.New("password must be at most 72 bytes long")
 	}
 
 	hasUpper := false

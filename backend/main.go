@@ -3,6 +3,8 @@ package main
 import (
 	"log"
 	"os"
+	"strings"
+	"time"
 
 	"agronexus-backend/database"
 	"agronexus-backend/handlers"
@@ -17,6 +19,10 @@ func main() {
 	// Carregar variáveis de ambiente
 	if err := godotenv.Load(); err != nil {
 		log.Println("Arquivo .env não encontrado, usando variáveis do sistema")
+	}
+
+	if strings.TrimSpace(os.Getenv("JWT_SECRET")) == "" {
+		log.Fatal("JWT_SECRET é obrigatório para iniciar a API")
 	}
 
 	// Conectar ao banco de dados
@@ -53,6 +59,7 @@ func main() {
 		// Autenticação
 		public.POST("/auth/login", handlers.Login)
 		public.POST("/auth/register", handlers.Register)
+		public.POST("/auth/refresh", handlers.RefreshToken)
 
 		// Health check
 		public.GET("/health", func(c *gin.Context) {
@@ -75,7 +82,7 @@ func main() {
 				"status":    "ok",
 				"message":   "AgroNexus Backend is running",
 				"version":   "1.0.0",
-				"timestamp": "2025-05-26T00:00:00Z",
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
 				"services": gin.H{
 					"database":     dbStatus,
 					"weather":      weatherStatus,
@@ -103,6 +110,7 @@ func main() {
 			auth.GET("/profile", handlers.GetProfile)
 			auth.PUT("/profile", handlers.UpdateProfile)
 			auth.POST("/change-password", handlers.ChangePassword)
+			auth.POST("/logout", handlers.Logout)
 		}
 
 		// Gestão de Talhões (Fazendas) - core handlers only

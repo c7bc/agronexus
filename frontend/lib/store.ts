@@ -1,6 +1,7 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import { User, Talhao, ItemEstoque, Tarefa } from './types';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { RegisterRequest, User, Talhao, ItemEstoque, Tarefa } from './types';
 import AuthService from './services/auth.service';
 import { getElectric, setElectricData, getElectricData, syncData } from './electric';
 
@@ -9,11 +10,10 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<boolean>;
-  register: (userData: Record<string, unknown>) => Promise<boolean>;
-  logout: () => void;
+  register: (userData: RegisterRequest) => Promise<void>;
+  logout: () => Promise<void>;
   updateUser: (userData: Partial<User>) => void;
   checkAuth: () => void;
-  syncUserData: () => Promise<void>;
 }
 
 interface AppState {
@@ -48,9 +48,25 @@ interface AppState {
   loadFromElectric: () => Promise<void>;
 }
 
+function isTalhao(item: Record<string, unknown>): item is Record<string, unknown> & Talhao {
+  return typeof item.id === 'string' && typeof item.user_id === 'string' &&
+    typeof item.nome === 'string' && typeof item.cultura === 'string';
+}
+
+function isItemEstoque(item: Record<string, unknown>): item is Record<string, unknown> & ItemEstoque {
+  return typeof item.id === 'string' && typeof item.user_id === 'string' &&
+    typeof item.nome === 'string' && typeof item.categoria === 'string';
+}
+
+function isTarefa(item: Record<string, unknown>): item is Record<string, unknown> & Tarefa {
+  return typeof item.id === 'string' && typeof item.user_id === 'string' &&
+    typeof item.titulo === 'string' && typeof item.progresso === 'number';
+}
+
 // ElectricSQL storage adapter
 const electricStorage = {
   getItem: async (name: string): Promise<string | null> => {
+    if (typeof window === "undefined") return null;
     try {
       const data = await getElectricData(name);
       return data ? JSON.stringify(data) : null;
@@ -77,169 +93,51 @@ const electricStorage = {
   },
 };
 
-// Store de autenticação com ElectricSQL
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set, get) => ({
-      user: null,
-      isAuthenticated: false,
-      isLoading: false,
+// A sessão gravada pelo serviço é a fonte de verdade na reabertura do app.
+export const useAuthStore = create<AuthState>()((set, get) => ({
+  user: null,
+  isAuthenticated: false,
+  isLoading: false,
 
-      login: async (email: string, password: string) => {
-        set({ isLoading: true });
-        try {
-          const response = await AuthService.login({ email, password });
-          
-          // Salvar no ElectricSQL
-          const electric = getElectric();
-          if (electric) {
-            await electric.db.usuarios.upsert({
-              where: { id: response.user.id },
-              update: { ...response.user, synced: true, updated_at: new Date() },
-              create: { ...response.user, synced: true, created_at: new Date(), updated_at: new Date() }
-            });
-          }
-          
-          set({ 
-            user: response.user, 
-            isAuthenticated: true, 
-            isLoading: false 
-          });
-          return true;
-        } catch (error) {
-          console.error('Erro no login:', error);
-          set({ isLoading: false });
-          return false;
-        }
-      },
-
-      register: async (userData: Record<string, unknown>) => {
-        set({ isLoading: true });
-        try {
-          const response = await AuthService.register(userData);
-          
-          // Salvar no ElectricSQL
-          const electric = getElectric();
-          if (electric) {
-            await electric.db.usuarios.create({
-              data: { ...response.user, synced: true, created_at: new Date(), updated_at: new Date() }
-            });
-          }
-          
-          set({ 
-            user: response.user, 
-            isAuthenticated: true, 
-            isLoading: false 
-          });
-          return true;
-        } catch (error) {
-          console.error('Erro no registro:', error);
-          set({ isLoading: false });
-          return false;
-        }
-      },
-
-      logout: async () => {
-        const electric = getElectric();
-        if (electric) {
-          try {
-            // Limpar dados do usuário no ElectricSQL
-            await electric.db.cache_data.deleteMany({
-              where: { key: { startsWith: 'user_' } }
-            });
-          } catch (error) {
-            console.warn('⚠️ Erro ao limpar dados do ElectricSQL:', error);
-          }
-        }
-        
-        await AuthService.logout();
-        set({ 
-          user: null, 
-          isAuthenticated: false, 
-          isLoading: false 
-        });
-      },
-
-      updateUser: async (userData: Partial<User>) => {
-        const currentUser = get().user;
-        if (currentUser) {
-          const updatedUser = { ...currentUser, ...userData };
-          
-          // Atualizar no ElectricSQL
-          const electric = getElectric();
-          if (electric) {
-            try {
-              await electric.db.usuarios.update({
-                where: { id: currentUser.id },
-                data: { ...updatedUser, synced: false, updated_at: new Date() }
-              });
-            } catch (error) {
-              console.warn('⚠️ Erro ao atualizar usuário no ElectricSQL:', error);
-            }
-          }
-          
-          set({ user: updatedUser });
-        }
-      },
-
-      checkAuth: async () => {
-        const isAuth = AuthService.isAuthenticated();
-        let currentUser = AuthService.getCurrentUser();
-        
-        // Se não há usuário no localStorage, tentar ElectricSQL
-        if (!currentUser) {
-          const electric = getElectric();
-          if (electric) {
-            try {
-              const electricUser = await electric.db.usuarios.findFirst({
-                where: { synced: true },
-                orderBy: { updated_at: 'desc' }
-              });
-              if (electricUser) {
-                currentUser = electricUser as User;
-              }
-            } catch (error) {
-              console.warn('⚠️ Erro ao buscar usuário do ElectricSQL:', error);
-            }
-          }
-        }
-        
-        set({ 
-          isAuthenticated: isAuth && !!currentUser,
-          user: currentUser,
-          isLoading: false
-        });
-      },
-
-      syncUserData: async () => {
-        const electric = getElectric();
-        if (!electric || !navigator.onLine) return;
-
-        try {
-          const currentUser = get().user;
-          if (currentUser) {
-            // Sincronizar dados do usuário
-            await AuthService.syncAuthData();
-            
-            // Atualizar estado local
-            const updatedProfile = await AuthService.getProfile();
-            set({ user: updatedProfile.user });
-          }
-        } catch (error) {
-          console.error('❌ Erro na sincronização do usuário:', error);
-        }
-      },
-    }),
-    {
-      name: 'auth-storage',
-      storage: electricStorage,
-      partialize: (state) => ({ 
-        user: state.user, 
-        isAuthenticated: state.isAuthenticated 
-      }),
+  login: async (email, password) => {
+    set({ isLoading: true });
+    try {
+      const { user } = await AuthService.login({ email, password });
+      set({ user, isAuthenticated: true });
+      return true;
+    } finally {
+      set({ isLoading: false });
     }
-  )
-);
+  },
+
+  register: async (userData) => {
+    set({ isLoading: true });
+    try {
+      const { user } = await AuthService.register(userData);
+      set({ user, isAuthenticated: true });
+    } finally {
+      set({ isLoading: false });
+    }
+  },
+
+  logout: async () => {
+    try {
+      await AuthService.logout();
+    } finally {
+      set({ user: null, isAuthenticated: false, isLoading: false });
+    }
+  },
+
+  updateUser: (userData) => {
+    const user = get().user;
+    if (user) set({ user: { ...user, ...userData } });
+  },
+
+  checkAuth: () => {
+    const user = AuthService.isAuthenticated() ? AuthService.getCurrentUser() : null;
+    set({ isAuthenticated: Boolean(user), user });
+  },
+}));
 
 // Store principal da aplicação com ElectricSQL
 export const useAppStore = create<AppState>()(
@@ -360,9 +258,9 @@ export const useAppStore = create<AppState>()(
           ]);
 
           set({
-            talhoes: talhoes as Talhao[],
-            estoque: estoque as ItemEstoque[],
-            tarefas: tarefas as Tarefa[]
+            talhoes: talhoes.filter(isTalhao),
+            estoque: estoque.filter(isItemEstoque),
+            tarefas: tarefas.filter(isTarefa)
           });
         } catch (error) {
           console.error('❌ Erro ao carregar dados do ElectricSQL:', error);
@@ -371,7 +269,7 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'app-storage',
-      storage: electricStorage,
+      storage: createJSONStorage(() => electricStorage),
       partialize: (state) => ({
         talhoes: state.talhoes,
         estoque: state.estoque,
@@ -386,20 +284,22 @@ export const useAppStore = create<AppState>()(
 export const useOnlineStatus = () => {
   const { isOnline, isElectricConnected, setOnlineStatus, setElectricStatus } = useAppStore();
 
-  // Detectar mudanças no status de conectividade
-  if (typeof window !== 'undefined') {
-    window.addEventListener('online', () => {
+  useEffect(() => {
+    const onOnline = () => {
       setOnlineStatus(true);
-      // Verificar ElectricSQL quando voltar online
-      const electric = getElectric();
-      setElectricStatus(electric?.isConnected ?? false);
-    });
-    
-    window.addEventListener('offline', () => {
+      setElectricStatus(getElectric()?.isConnected ?? false);
+    };
+    const onOffline = () => {
       setOnlineStatus(false);
       setElectricStatus(false);
-    });
-  }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [setOnlineStatus, setElectricStatus]);
 
   return isOnline && isElectricConnected;
 };

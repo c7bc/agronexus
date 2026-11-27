@@ -497,7 +497,7 @@ export default function ConfiguracoesPage() {
         <Card className="border-red-200">
           <CardContent className="p-6">
             <div className="text-center">
-              <p className="text-red-600 mb-2">❌ {profileError.message}</p>
+              <p className="text-red-600 mb-2">❌ {profileError instanceof Error ? profileError.message : "Não foi possível carregar o perfil."}</p>
               <Button onClick={() => refetchProfile()} variant="outline" size="sm">
                 🔄 Recarregar
               </Button>

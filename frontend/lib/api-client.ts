@@ -1,12 +1,18 @@
-import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
-import { AuthResponse, ApiError } from './types';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import { AuthResponse, ApiError, User } from './types';
 import { getElectric, syncData, setElectricData, getElectricData, generateId } from './electric';
+
+type StoredSession = User & Pick<AuthResponse, 'token' | 'refresh_token' | 'expires_in'> & {
+  loggedIn: true;
+  loginTime: number;
+};
+const sessionKey = 'agronexus_user';
+const authEndpoints = new Set(['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout']);
 
 class ApiClient {
   private client: AxiosInstance;
   private token: string | null = null;
-  private retryQueue: Array<() => Promise<unknown>> = [];
-  private isRefreshing = false;
+  private sessionRefresh: Promise<AuthResponse> | null = null;
 
   constructor() {
     this.client = axios.create({
@@ -18,7 +24,11 @@ class ApiClient {
     });
 
     this.setupInterceptors();
-    this.loadStoredToken();
+    this.token = this.readSession()?.token ?? null;
+    if (typeof window !== 'undefined') {
+      // Descarta rascunhos legados que podiam armazenar a senha.
+      localStorage.removeItem('agronexus_offline_pending_registration');
+    }
   }
 
   private setupInterceptors() {
@@ -47,15 +57,17 @@ class ApiClient {
         return response;
       },
       async (error) => {
-        const originalRequest = error.config;
+        const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+        if (!originalRequest) throw this.formatError(error);
+        const isAuthRequest = authEndpoints.has(originalRequest.url ?? '');
 
         // Erro 401 - Token expirado
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        if (error.response?.status === 401 && !isAuthRequest && !originalRequest._retry && this.readSession()) {
           return this.handleUnauthorized(originalRequest);
         }
 
         // Erro de rede - tentar ElectricSQL
-        if (!error.response && navigator.onLine === false) {
+        if (!error.response && !isAuthRequest && typeof navigator !== "undefined" && !navigator.onLine) {
           return this.handleOfflineError(originalRequest);
         }
 
@@ -66,7 +78,7 @@ class ApiClient {
 
   private async handleSuccessfulResponse(response: AxiosResponse) {
     // Trigger sincronização em background após operação bem-sucedida
-    if (navigator.onLine && this.shouldTriggerSync(response.config)) {
+    if (typeof navigator !== "undefined" && navigator.onLine && this.shouldTriggerSync(response.config)) {
       setTimeout(() => {
         syncData().catch(error => 
           console.warn('Sincronização automática falhou:', error)
@@ -80,49 +92,14 @@ class ApiClient {
     return ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase() || '');
   }
 
-  private async handleUnauthorized(originalRequest: AxiosRequestConfig & { _retry?: boolean }) {
-    if (this.isRefreshing) {
-      // Adicionar à fila de retry
-      return new Promise((resolve, reject) => {
-        this.retryQueue.push(async () => {
-          try {
-            if (originalRequest.headers) {
-              originalRequest.headers.Authorization = `Bearer ${this.token}`;
-            }
-            const response = await this.client(originalRequest);
-            resolve(response);
-          } catch (error) {
-            reject(error);
-          }
-        });
-      });
+  private async handleUnauthorized(request: InternalAxiosRequestConfig & { _retry?: boolean }) {
+    request._retry = true;
+    const session = this.readSession();
+    // Um 401 atrasado pode chegar depois da renovação em outra requisição.
+    if (!session || request.headers.Authorization === `Bearer ${session.token}`) {
+      await this.refreshSession();
     }
-
-    originalRequest._retry = true;
-    this.isRefreshing = true;
-
-    try {
-      // Tentar refresh token
-      const newToken = await this.refreshToken();
-      this.setToken(newToken);
-
-      // Processar fila de retry
-      this.retryQueue.forEach(callback => callback());
-      this.retryQueue = [];
-
-      // Retry request original
-      if (originalRequest.headers) {
-        originalRequest.headers.Authorization = `Bearer ${newToken}`;
-      }
-      return this.client(originalRequest);
-
-    } catch (refreshError) {
-      // Refresh falhou - redirecionar para login
-      this.handleAuthFailure();
-      return Promise.reject(refreshError);
-    } finally {
-      this.isRefreshing = false;
-    }
+    return this.client(request);
   }
 
   private async handleOfflineError(originalRequest: AxiosRequestConfig): Promise<AxiosResponse> {
@@ -207,34 +184,35 @@ class ApiClient {
   }
 
   private generateCacheKey(config: AxiosRequestConfig): string {
-    const url = config.url;
-    const params = config.params ? JSON.stringify(config.params) : '';
-    return `${url}_${params}`;
+    const account = this.readSession()?.id ?? 'public';
+    return JSON.stringify([account, config.url ?? '', config.params ?? {}]);
   }
 
-  private async refreshToken(): Promise<string> {
-    const storedData = localStorage.getItem('agronexus_user');
-    if (!storedData) {
-      throw new Error('Nenhum refresh token encontrado');
-    }
+  async refreshSession(): Promise<AuthResponse> {
+    if (this.sessionRefresh) return this.sessionRefresh;
+    const refreshToken = this.readSession()?.refresh_token;
+    if (!refreshToken) throw new Error('Entre novamente para continuar.');
 
-    const userData = JSON.parse(storedData);
-    if (!userData.refresh_token) {
-      throw new Error('Refresh token não encontrado');
-    }
-
-    const response = await this.client.post<AuthResponse>('/auth/refresh', {
-      refresh_token: userData.refresh_token,
+    this.sessionRefresh = this.client.post<AuthResponse>('/auth/refresh', {
+      refresh_token: refreshToken,
+    }).then(({ data }) => {
+      if (this.readSession()?.refresh_token !== refreshToken) {
+        throw new Error('A sessão mudou durante a renovação.');
+      }
+      this.saveSession(data);
+      return data;
+    }).catch((error: unknown) => {
+      if (typeof window !== 'undefined' &&
+          typeof error === 'object' && error !== null && 'status' in error &&
+          error.status === 401 && this.readSession()?.refresh_token === refreshToken) {
+        this.removeToken();
+        window.location.assign('/login');
+      }
+      throw error;
+    }).finally(() => {
+      this.sessionRefresh = null;
     });
-
-    return response.data.token;
-  }
-
-  private handleAuthFailure() {
-    this.removeToken();
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login';
-    }
+    return this.sessionRefresh;
   }
 
   private formatError(error: unknown): ApiError {
@@ -250,61 +228,55 @@ class ApiClient {
     return {
       error: hasResponse(error) ? error.response?.data?.error || 'Erro desconhecido' : 'Erro desconhecido',
       message: hasResponse(error) ? 
-        error.response?.data?.message || (hasMessage(error) ? error.message : 'Erro desconhecido') :
+        error.response?.data?.message || error.response?.data?.error || (hasMessage(error) ? error.message : 'Erro desconhecido') :
         hasMessage(error) ? error.message : 'Erro desconhecido',
       details: hasResponse(error) ? error.response?.data?.details : undefined,
       status: hasResponse(error) ? error.response?.status : undefined,
-      offline: !navigator.onLine
+      offline: typeof navigator !== 'undefined' && !navigator.onLine
     };
   }
 
-  private loadStoredToken() {
-    if (typeof window !== 'undefined') {
-      const storedUser = localStorage.getItem('agronexus_user');
-      if (storedUser) {
-        try {
-          const userData = JSON.parse(storedUser);
-          if (userData.token) {
-            this.setToken(userData.token);
-          }
-        } catch (error) {
-          console.error('Erro ao carregar token:', error);
-          localStorage.removeItem('agronexus_user');
-        }
+  readSession(): StoredSession | null {
+    if (typeof window === 'undefined') return null;
+    const stored = localStorage.getItem(sessionKey);
+    if (!stored) return null;
+
+    try {
+      const session: unknown = JSON.parse(stored);
+      if (session && typeof session === 'object' && 'id' in session &&
+          typeof session.id === 'string' && 'loggedIn' in session && session.loggedIn === true &&
+          'token' in session && typeof session.token === 'string' && session.token &&
+          'refresh_token' in session && typeof session.refresh_token === 'string') {
+        return session as StoredSession;
       }
+    } catch {
+      // Dados persistidos inválidos são descartados.
     }
+    localStorage.removeItem(sessionKey);
+    return null;
   }
 
-  // Métodos públicos
-  setToken(token: string) {
-    this.token = token;
-    this.updateStoredToken(token);
+  saveSession(response: AuthResponse) {
+    this.token = response.token;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(sessionKey, JSON.stringify({
+        ...response.user,
+        token: response.token,
+        refresh_token: response.refresh_token,
+        expires_in: response.expires_in,
+        loggedIn: true,
+        loginTime: Date.now(),
+      } satisfies StoredSession));
+    }
   }
 
   removeToken() {
     this.token = null;
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('agronexus_user');
-    }
+    if (typeof window !== 'undefined') localStorage.removeItem(sessionKey);
   }
 
   getToken(): string | null {
     return this.token;
-  }
-
-  private updateStoredToken(token: string) {
-    if (typeof window !== 'undefined') {
-      const existingData = localStorage.getItem('agronexus_user');
-      if (existingData) {
-        try {
-          const userData = JSON.parse(existingData);
-          userData.token = token;
-          localStorage.setItem('agronexus_user', JSON.stringify(userData));
-        } catch (error) {
-          console.error('Erro ao atualizar token:', error);
-        }
-      }
-    }
   }
 
   // Operação offline-first
@@ -313,36 +285,18 @@ class ApiClient {
     cacheKey?: string,
     fallbackData?: T
   ): Promise<T> {
-    try {
-      // Tentar online primeiro
-      if (navigator.onLine) {
-        const result = await operation();
-        
-        // Cache resultado se fornecida chave
-        if (cacheKey) {
-          await setElectricData(cacheKey, result);
-        }
-        
-        return result;
-      } else {
-        throw new Error('Modo offline');
-      }
-    } catch (error) {
-      // Tentar cache ElectricSQL
-      if (cacheKey) {
-        const cachedData = await getElectricData<T>(cacheKey);
-        if (cachedData) {
-          return cachedData;
-        }
-      }
-      
-      // Usar fallback se fornecido
-      if (fallbackData !== undefined) {
-        return fallbackData;
-      }
-      
-      throw error;
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      const result = await operation();
+      if (cacheKey) await setElectricData(cacheKey, result);
+      return result;
     }
+
+    if (cacheKey) {
+      const cached = await getElectricData<T>(cacheKey);
+      if (cached !== null) return cached;
+    }
+    if (fallbackData !== undefined) return fallbackData;
+    throw new Error('Dados não disponíveis offline.');
   }
 
   // Métodos HTTP com suporte offline

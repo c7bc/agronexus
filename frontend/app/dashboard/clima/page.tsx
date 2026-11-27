@@ -196,7 +196,7 @@ export default function ClimaPage() {
           </p>
         </div>
         <div className="flex items-center space-x-3">
-          {(errorClima || errorPrevisao || errorSistemas || errorStats || errorAlertas) && (
+          {Boolean(errorClima || errorPrevisao || errorSistemas || errorStats || errorAlertas) && (
             <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200">
               📡 Dados Limitados
             </Badge>
@@ -618,7 +618,7 @@ export default function ClimaPage() {
               {errorSistemas ? (
                 <div className="text-center py-8">
                   <p className="text-red-600 mb-2">❌ Erro ao carregar sistemas</p>
-                  <p className="text-sm text-gray-600 mb-4">{errorSistemas.message}</p>
+                  <p className="text-sm text-gray-600 mb-4">{errorSistemas instanceof Error ? errorSistemas.message : "Não foi possível carregar os sistemas de irrigação."}</p>
                   <Button onClick={() => refetchSistemas()} variant="outline" size="sm">
                     🔄 Tentar Novamente
                   </Button>
@@ -750,7 +750,7 @@ export default function ClimaPage() {
               {errorAlertas ? (
                 <div className="text-center py-8">
                   <p className="text-red-600 mb-2">❌ Erro ao carregar alertas</p>
-                  <p className="text-sm text-gray-600 mb-4">{errorAlertas.message}</p>
+                  <p className="text-sm text-gray-600 mb-4">{errorAlertas instanceof Error ? errorAlertas.message : "Não foi possível carregar os alertas."}</p>
                   <Button onClick={() => refetchAlertas()} variant="outline" size="sm">
                     🔄 Tentar Novamente
                   </Button>

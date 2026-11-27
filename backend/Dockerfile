@@ -1,4 +1,4 @@
-FROM golang:1.21-alpine AS builder
+FROM golang:1.24-alpine AS builder
 
 # Instalar dependências necessárias
 RUN apk add --no-cache git
@@ -32,9 +32,6 @@ WORKDIR /home/agronexus/
 
 # Copiar binário da imagem builder
 COPY --from=builder /app/agronexus-backend .
-
-# Copiar arquivo .env
-COPY .env .
 
 # Dar permissões para o usuário
 RUN chown agronexus:agronexus agronexus-backend

@@ -207,15 +207,15 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold">Dashboard</h1>
           <p className="text-gray-600">Visão geral da sua propriedade rural</p>
         </div>
-        <div className="flex items-center space-x-3">
-          <select 
+        <div className="flex flex-wrap items-center gap-3">
+          <select aria-label="Período do painel"
             value={selectedPeriod}
             onChange={(e) => setSelectedPeriod(Number(e.target.value))}
             className="border border-gray-300 rounded-md px-3 py-1 text-sm"

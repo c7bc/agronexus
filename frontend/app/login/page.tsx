@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getErrorMessage } from "@/lib/utils";
 import { useAuthStore } from "@/lib/store";
 
 export default function LoginPage() {
@@ -15,10 +16,13 @@ export default function LoginPage() {
   const router = useRouter();
   const { login, isLoading, isAuthenticated } = useAuthStore();
 
+  const checkAuth = useAuthStore((state) => state.checkAuth);
+  useEffect(() => { checkAuth(); }, [checkAuth]);
+
   // Redirecionar se já autenticado
   useEffect(() => {
     if (isAuthenticated) {
-      router.push("/dashboard");
+      router.replace("/dashboard");
     }
   }, [isAuthenticated, router]);
 
@@ -29,27 +33,12 @@ export default function LoginPage() {
     try {
       const success = await login(email, senha);
       if (success) {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       } else {
         setErro("Email ou senha incorretos");
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Erro ao fazer login";
-      setErro(errorMessage);
-    }
-  };
-
-  const loginRapido = async (email: string) => {
-    setEmail(email);
-    setSenha("123456");
-    
-    try {
-      const success = await login(email, "123456");
-      if (success) {
-        router.push("/dashboard");
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Erro ao fazer login";
+      const errorMessage = getErrorMessage(error, "Não foi possível entrar.");
       setErro(errorMessage);
     }
   };
@@ -78,11 +67,13 @@ export default function LoginPage() {
           <CardContent className="space-y-4">
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
                   Email
                 </label>
                 <Input
+                  id="email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="seu@email.com"
@@ -92,11 +83,13 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
                   Senha
                 </label>
                 <Input
+                  id="password"
                   type="password"
+                  autoComplete="current-password"
                   value={senha}
                   onChange={(e) => setSenha(e.target.value)}
                   placeholder="••••••••"
@@ -106,7 +99,7 @@ export default function LoginPage() {
               </div>
 
               {erro && (
-                <div className="text-red-600 text-sm text-center bg-red-50 p-2 rounded">
+                <div role="alert" className="text-red-600 text-sm text-center bg-red-50 p-2 rounded">
                   {erro}
                 </div>
               )}
@@ -124,60 +117,6 @@ export default function LoginPage() {
               <Link href="/cadastro" className="text-green-600 hover:text-green-700 text-sm">
                 Não tem conta? Cadastre-se aqui
               </Link>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Contas de Teste */}
-        <Card className="border-green-200 bg-green-50">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg text-green-800">🧪 Contas de Teste</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm text-green-700 mb-3">
-              Clique em qualquer conta para fazer login instantâneo:
-            </p>
-            
-            <div className="space-y-2">
-              <Button
-                onClick={() => loginRapido("joao@free.com")}
-                variant="outline"
-                className="w-full justify-between text-left border-green-200 hover:bg-green-100"
-              >
-                <div>
-                  <div className="font-medium">Plano Free</div>
-                  <div className="text-xs text-gray-600">joao@free.com | Pequeno Produtor</div>
-                </div>
-                <span className="text-green-600">🌱</span>
-              </Button>
-
-              <Button
-                onClick={() => loginRapido("maria@premium.com")}
-                variant="outline"
-                className="w-full justify-between text-left border-green-200 hover:bg-green-100"
-              >
-                <div>
-                  <div className="font-medium">Plano Premium</div>
-                  <div className="text-xs text-gray-600">maria@premium.com | Médio Produtor</div>
-                </div>
-                <span className="text-orange-500">⭐</span>
-              </Button>
-
-              <Button
-                onClick={() => loginRapido("carlos@enterprise.com")}
-                variant="outline"
-                className="w-full justify-between text-left border-green-200 hover:bg-green-100"
-              >
-                <div>
-                  <div className="font-medium">Plano Enterprise</div>
-                  <div className="text-xs text-gray-600">carlos@enterprise.com | Grande Produtor</div>
-                </div>
-                <span className="text-purple-600">👑</span>
-              </Button>
-            </div>
-
-            <div className="text-xs text-green-600 mt-3 p-2 bg-green-100 rounded">
-              💡 Todas as senhas são: <strong>123456</strong>
             </div>
           </CardContent>
         </Card>

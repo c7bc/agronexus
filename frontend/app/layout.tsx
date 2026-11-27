@@ -1,20 +1,8 @@
-import type { Metadata } from "next";
-import { Roboto, Open_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import "@fontsource-variable/roboto";
 import "./globals.css";
 import PWAInstaller from "@/components/pwa-installer";
 import AppProviders from "@/lib/providers";
-
-const roboto = Roboto({
-  variable: "--font-roboto",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "700", "900"],
-});
-
-const openSans = Open_Sans({
-  variable: "--font-open-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
 
 export const metadata: Metadata = {
   title: "AgroNexus - Sua fazenda inteligente",
@@ -22,12 +10,6 @@ export const metadata: Metadata = {
   keywords: "agricultura, gestão agrícola, irrigação inteligente, marketplace agro, tecnologia rural, fazenda digital",
   authors: [{ name: "AgroNexus" }],
   manifest: "/manifest.json",
-  themeColor: "#16a34a",
-  viewport: {
-    width: "device-width",
-    initialScale: 1,
-    maximumScale: 1,
-  },
   creator: "AgroNexus",
   publisher: "AgroNexus",
   openGraph: {
@@ -68,6 +50,8 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = { themeColor: "#16a34a", width: "device-width", initialScale: 1 };
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -75,15 +59,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="pt-BR">
-      <head>
-        <link rel="icon" href="/favicon.ico" />
-        <link rel="manifest" href="/manifest.json" />
-        <meta name="theme-color" content="#16a34a" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-      </head>
-      <body
-        className={`${roboto.variable} ${openSans.variable} font-roboto antialiased`}
-      >
+      <body className="antialiased">
         <AppProviders>
           <PWAInstaller />
           {children}

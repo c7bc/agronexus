@@ -41,13 +41,15 @@ func Connect() error {
 	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=%s TimeZone=America/Sao_Paulo",
 		host, user, password, dbname, port, sslmode)
 
-	// Configure GORM logger for production
-	var gormLogger logger.Interface
+	logLevel := logger.Warn
 	if os.Getenv("APP_ENV") == "production" {
-		gormLogger = logger.Default.LogMode(logger.Error)
-	} else {
-		gormLogger = logger.Default.LogMode(logger.Info)
+		logLevel = logger.Error
 	}
+	gormLogger := logger.New(log.New(os.Stderr, "", log.LstdFlags), logger.Config{
+		LogLevel:                  logLevel,
+		IgnoreRecordNotFoundError: true,
+		ParameterizedQueries:      true,
+	})
 
 	var err error
 	DB, err = gorm.Open(postgres.Open(dsn), &gorm.Config{
@@ -135,7 +137,7 @@ func Migrate() error {
 	if err := DB.Exec(`
         CREATE TABLE IF NOT EXISTS refresh_tokens (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            token VARCHAR(255) UNIQUE NOT NULL,
+            token TEXT UNIQUE NOT NULL,
             user_id UUID NOT NULL,
             expires_at TIMESTAMP NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -143,6 +145,10 @@ func Migrate() error {
         )
     `).Error; err != nil {
 		log.Printf("Warning: Could not create refresh_tokens table: %v", err)
+	}
+
+	if err := DB.Exec("ALTER TABLE refresh_tokens ALTER COLUMN token TYPE text").Error; err != nil {
+		return fmt.Errorf("could not migrate refresh token storage: %w", err)
 	}
 
 	// Create indexes for refresh tokens table

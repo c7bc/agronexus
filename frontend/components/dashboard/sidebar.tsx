@@ -75,7 +75,7 @@ export default function DashboardSidebar() {
   };
 
   return (
-    <div className="w-64 bg-white shadow-lg flex flex-col">
+    <div className="w-full bg-white shadow-lg flex flex-col lg:w-64 lg:shrink-0">
       {/* Logo */}
       <div className="flex items-center px-6 py-6 border-b border-gray-200">
         <div className="flex items-center space-x-3">
@@ -92,11 +92,12 @@ export default function DashboardSidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-4 py-6 space-y-2">
+      <nav aria-label="Painel" className="flex flex-wrap gap-1 px-4 py-3 lg:block lg:flex-1 lg:space-y-2 lg:py-6">
         {navigation.map((item) => (
           <Link
             key={item.name}
             href={item.href}
+            aria-current={pathname === item.href ? "page" : undefined}
             className={cn(
               "flex items-center px-4 py-3 text-sm font-medium rounded-lg transition-colors",
               pathname === item.href
